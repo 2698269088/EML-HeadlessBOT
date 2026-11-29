@@ -1,0 +1,67 @@
+# EMLPga - ヘッドレスボット用の広告ブロードキャスト。
+#
+# ここの設定はすべて実行中に 'promo <サブコマンド>' で変更できます（同じファイルに
+# 書き戻されます）。このファイルは出発点であって、唯一の入口ではありません。
+
+enabled: false
+# zh_cn / en_us。欠けたキーは zh_cn、次にキー名そのものへフォールバック。
+language: en_us
+
+schedule:
+  # 1「ラウンド」= メッセージリストを取り、1通ずつ送信。
+  publicIntervalSeconds: 40
+  privateIntervalSeconds: 10
+  # public = 全体チャットに1行; private = ブラックリスト外の各プレイヤーへ順番に '/msg <プレイヤー>'。
+  mode: public
+  # 同一ラウンド内の2通の間隔。
+  gapSeconds: 4
+  # ラウンド間隔とギャップは [基準 - ジッター, 基準 + ジッター] でランダム; 0 でジッター無効。
+  jitterSeconds: 5
+  gapJitterSeconds: 3
+  # true = ラウンドごとにリスト全体ではなくランダムな1通だけ。
+  randomOne: false
+  # 同じテキストを連続で2通送らない（下のサフィックスの上乗せ保険）。
+  skipRepeats: true
+
+text:
+  # 短いランダムな末尾で各行をユニークにし、繰り返しテキストをミュートするサーバーを回避。
+  suffix:
+    enabled: true
+    length: 4
+  # 連続する数字を数学太字グリフに置換。デフォルト無効: 多くのサーバーの
+  # クライアントフォントにこのブロックのグリフが無く、数字が豆腐になります。
+  mathFont:
+    enabled: false
+    burstMathFont: false
+    minDigits: 5
+
+greeting:
+  # tab リストに現れた瞬間に新規プレイヤーへ挨拶。
+  enabled: false
+  # #name# プレイヤー名、#bot# このボット、#players# オンライン数。
+  format: "ようこそ #name# さん！告知ボット #bot# がオンラインです。コマンド: /emlpga epa help"
+
+burst:
+  # メインモードが private の間に並行して動く高速な全体チャットループ。元プラグインの
+  # 「マルチスレッド」機能に相当: 個人への私信ラウンドと、全体チャットを賑わせる burst。
+  enabled: false
+  intervalSeconds: 2
+  durationSeconds: 30
+  # 2つの burst ウィンドウ間の待機。
+  checkSeconds: 5
+  # メインリストの編集を burst リストにミラー。
+  syncWithMain: false
+
+# 広告文。#name# #players# #bot# #time# は送信時に置換されます。
+messages:
+  - "このサーバーへようこそ"
+  - "このボットは EML-HeadlessBOT で動作しています"
+  - "質問は全体チャットへ。管理者が順次回答します"
+
+# burst ウィンドウ用の独立リスト; 空なら 'messages' にフォールバック。
+burstMessages:
+  - "サーバーは正常稼働中です"
+  - "オンラインプレイヤー: #players#"
+
+# 私信ラウンドが決して送らないプレイヤー。
+blacklist: []

@@ -1,0 +1,126 @@
+# AutoLogin - 无头机器人的规则驱动自动登录。
+#
+# 服务器密码始终来自 bot.yml 的 `password` 字段，以 {{password}} 暴露给规则。
+# 本文件里写的任何 `password` 值（包括 credentials/variables 中的）都会被忽略。
+#
+# 一条规则 = 当 <信号> 满足 <条件> 时，按顺序执行 <动作>。
+# 内置模板覆盖常见流程；用 `autologin templates` 列出。
+
+enabled: true
+# 打印信号、命中的规则和实际执行的动作；`autologin debug on` 可在运行时切换。
+debug: false
+
+credentials:
+  email: ""
+
+variables: {}
+
+# 选择内置模板：authme、authme-dialog、register-then-login、join-login-fallback。
+templates:
+  - authme
+
+# 自定义规则与模板合并后按 priority 升序评估。
+#
+# 条件键（全部可选，除非嵌套否则按 AND 组合）：
+#   types        = [SYSTEM_CHAT, PUBLIC_CHAT, PRIVATE_CHAT, OVERLAY, TITLE, SERVER_CHANGE, DISCONNECT, WINDOW_OPEN, WINDOW_SLOT, DIALOG_OPEN, DIALOG_CLOSE]
+#   contains     = ["请登录", "/login"]
+#   notContains  = ["已登录"]
+#   equals       = "GAME"
+#   startsWith   = "..."
+#   regex        = "(?i)position[: ]+(\\d+).*queue"   # 捕获组 -> {{g1}}, {{g2}}, ...
+#   stage        = [LOGGED_IN]
+#   notStage     = [LOGGED_IN]
+#   sender       = "某玩家"
+#   overlay      = true
+#   ignoreCase   = true
+#   all / any / not = { ... }                         # 嵌套组合器
+#
+# 规则修饰：priority（小的先执行）、once、cooldownMs、stopOnMatch。
+# 动作（字符串支持 {{变量}} 插值）：
+#   command        = "login {{password}}"
+#   chat           = "hello"
+#   stage          = "LOGGED_IN"
+#   setVariable    = { key = "value" }
+#   log            = "文本"
+#   selectSlot     = 0
+#   useItem        = "MAIN_HAND"
+#   closeContainer = 0
+#   containerButton = { containerId = 0, button = 1 }
+#   containerClick  = { slot = 11, button = 0 }
+#   dialogInput     = { key = password, value = "{{password}}" }
+#   dialogClick     = "0"                         # 序号、按钮文本或自定义动作 id
+#   dialogCancel    = true
+rules: []
+
+# 可选的按服务器登录流程。键是精确主机名（任意端口）或 主机:端口；
+# 匹配不区分大小写，首个匹配项生效。
+# 匹配项替换顶层的 templates/rules；variables、enabled、debug 未显式设置时
+# 继承顶层。所有服务器共用上面的密码，而密码又回退到 bot.yml 的 password。
+servers:
+  # AuthMe Dialog 登录/注册流程。密码始终来自 bot.yml。
+  "test.authme.dialog.top":
+    templates: [authme-dialog]
+  # 2b2t.xin 的 XinMetaPlugin 兼容登录流程。认证提示以标题形式到达。
+  # 注意：contains 匹配的是服务器发来的中文文本，与控制台语言无关，请勿翻译。
+  "2b2t.xin":
+    templates: []
+    rules:
+      - id: 2b2t-xin-login-success
+        priority: 5
+        once: true
+        when:
+          types: [TITLE]
+          contains: ["登陆成功"]
+        actions:
+          - stage: LOGGED_IN
+          - log: "2b2t.xin 登录成功；使用进服物品"
+          - selectSlot: 2
+          - useItem: MAIN_HAND
+      - id: 2b2t-xin-register
+        priority: 10
+        once: true
+        notStage: [LOGGED_IN, JOIN_MENU, JOINING]
+        when:
+          types: [TITLE]
+          contains: ["注册"]
+          notContains: ["登陆"]
+        actions:
+          - command: "reg {{password}} {{password}}"
+      - id: 2b2t-xin-login
+        priority: 20
+        cooldownMs: 2000
+        notStage: [LOGGED_IN, JOIN_MENU, JOINING]
+        when:
+          types: [TITLE]
+          contains: ["登陆"]
+          notContains: ["登陆成功"]
+        actions:
+          - command: "l {{password}}"
+      - id: 2b2t-xin-join-menu
+        priority: 30
+        when:
+          types: [WINDOW_OPEN]
+          stage: [LOGGED_IN]
+          any:
+            - contains: ["Game"]
+            - contains: ["戏"]
+            - contains: ["队"]
+            - contains: ["入"]
+        actions:
+          - stage: JOIN_MENU
+          - log: "2b2t.xin 进服菜单已打开：{{text}}"
+      - id: 2b2t-xin-join-click
+        priority: 40
+        once: true
+        when:
+          types: [WINDOW_SLOT]
+          stage: [JOIN_MENU]
+          any:
+            - contains: ["Game"]
+            - contains: ["戏"]
+            - contains: ["队"]
+            - contains: ["入"]
+        actions:
+          - containerClick: { slot: "{{slot}}", button: 0 }
+          - stage: JOINING
+          - log: "2b2t.xin 已点击槽位 {{slot}} 的进服物品"

@@ -194,6 +194,10 @@ public final class EmlPatches {
       out.add(new BodyReplace(PACKET_LISTENER, "handleConfigurationStart",
          "(Lnet/minecraft/network/protocol/game/ClientboundStartConfigurationPacket;)V",
          ClientPacketHandling.class, "handleConfigurationStart"));
+      // Chat reporting off means the client must not acknowledge seen messages either: that acknowledgement
+      // is the receipt proof a report relies on. The donor keeps the tracker drained but drops the packet.
+      out.add(new BodyReplace(PACKET_LISTENER, "sendChatAcknowledgement", "()V",
+         ClientPacketHandling.class, "sendChatAcknowledgement"));
       drop(out, PACKET_LISTENER, "handleRespawn", null, "levelRenderer");
       drop(out, PACKET_LISTENER, "handleGameEvent", null, "gui");
       drop(out, PACKET_LISTENER, "handleBossUpdate", null, "gui");

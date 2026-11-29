@@ -30,7 +30,7 @@ import eml.util.LaunchLog;
  *       only our jar, or a plain IDE run), a child JVM is started and this one exits with its code;</li>
  *   <li>that child is launched with the footprint-tuned defaults ({@code -Xmx384m} and 8-byte object
  *       headers - see {@link JvmSettings#defaults()}) and with whatever the
- *       {@code jvm:} block of {@code <gameDir>/bot.yml} adds or overrides - see {@link #jvmArguments(File)}
+ *       {@code jvm:} block of {@code <gameDir>/config/bot.yml} adds or overrides - see {@link #jvmArguments(File)}
  *       and {@link JvmSettings}.</li>
  * </ol>
  */
@@ -112,7 +112,7 @@ public final class Bootstrap {
 
    /** Creates the runtime layout. The plugin folder must exist before the plugin manager scans it. */
    public static void ensureDirectories(final File gameDirectory) throws IOException {
-      List<String> folders = List.of("plugins", "versions", "libraries", "logs", "lang");
+      List<String> folders = List.of("config", "plugins", "versions", "libraries", "logs", "lang");
       IOException first = null;
 
       for (String folder : folders) {
@@ -165,7 +165,7 @@ public final class Bootstrap {
    // ==================== jvm arguments ====================
 
    /**
-    * JVM flags for the relaunched bot process: the {@code jvm:} block of {@code <gameDir>/bot.yml} (see
+    * JVM flags for the relaunched bot process: the {@code jvm:} block of {@code <gameDir>/config/bot.yml} (see
     * {@link JvmSettings}), plus {@link JvmSettings#DEFAULT_MAX_HEAP} when that block does not bound the heap
     * itself.
     *
@@ -180,7 +180,7 @@ public final class Bootstrap {
     * useful.
     */
    static List<String> jvmArguments(final File gameDirectory) {
-      File botYml = new File(gameDirectory, "bot.yml");
+      File botYml = eml.util.ConfigFiles.resolve(gameDirectory, "bot.yml");
 
       // The block used to live in a file of its own. Saying so beats silently ignoring a file somebody edited.
       File legacy = new File(gameDirectory, "jvm.args");

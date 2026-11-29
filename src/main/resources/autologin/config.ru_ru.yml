@@ -1,0 +1,128 @@
+# AutoLogin - вход на сервер по правилам для headless-бота.
+#
+# Пароль сервера всегда берётся из поля `password` в bot.yml и доступен как {{password}}.
+# Любое значение `password` в этом файле (включая credentials/variables) игнорируется.
+#
+# Правило: когда <сигнал> удовлетворяет <условию>, выполнить <действия> по порядку.
+# Встроенные шаблоны покрывают типичные сценарии; список - `autologin templates`.
+
+enabled: true
+# Печатать сигналы, сработавшие правила и выполненные действия; `autologin debug on` переключает на лету.
+debug: false
+
+credentials:
+  email: ""
+
+variables: {}
+
+# Выбор встроенных шаблонов: authme, authme-dialog, register-then-login, join-login-fallback.
+templates:
+  - authme
+
+# Свои правила объединяются с шаблонами и оцениваются по возрастанию priority.
+#
+# Ключи условия (все необязательны, комбинируются через AND, если не вложены):
+#   types        = [SYSTEM_CHAT, PUBLIC_CHAT, PRIVATE_CHAT, OVERLAY, TITLE, SERVER_CHANGE, DISCONNECT, WINDOW_OPEN, WINDOW_SLOT, DIALOG_OPEN, DIALOG_CLOSE]
+#   contains     = ["Please log in", "/login"]
+#   notContains  = ["logged in"]
+#   equals       = "GAME"
+#   startsWith   = "..."
+#   regex        = "(?i)position[: ]+(\\d+).*queue"   # группы захвата -> {{g1}}, {{g2}}, ...
+#   stage        = [LOGGED_IN]
+#   notStage     = [LOGGED_IN]
+#   sender       = "SomePlayer"
+#   overlay      = true
+#   ignoreCase   = true
+#   all / any / not = { ... }                         # вложенные комбинаторы
+#
+# Модификаторы правила: priority (меньше - раньше), once, cooldownMs, stopOnMatch.
+# Действия (строки поддерживают интерполяцию {{переменная}}):
+#   command        = "login {{password}}"
+#   chat           = "hello"
+#   stage          = "LOGGED_IN"
+#   setVariable    = { key = "value" }
+#   log            = "text"
+#   selectSlot     = 0
+#   useItem        = "MAIN_HAND"
+#   closeContainer = 0
+#   containerButton = { containerId = 0, button = 1 }
+#   containerClick  = { slot = 11, button = 0 }
+#   dialogInput     = { key = password, value = "{{password}}" }
+#   dialogClick     = "0"                         # индекс, текст кнопки или id действия
+#   dialogCancel    = true
+rules: []
+
+# Необязательные сценарии входа по серверам. Ключ - точный хост (любой порт) или хост:порт;
+# совпадение без учёта регистра, побеждает первая запись.
+# Совпавшая запись заменяет верхние templates/rules; variables, enabled и debug
+# наследуются сверху, если не заданы явно. Все серверы делят пароль выше,
+# который в свою очередь откатывается к password из bot.yml.
+servers:
+  # Сценарий входа/регистрации AuthMe Dialog. Пароль всегда из bot.yml.
+  "test.authme.dialog.top":
+    templates: [authme-dialog]
+  # Совместимый с XinMetaPlugin вход для 2b2t.xin. Приглашения приходят как заголовки.
+  # Внимание: contains сопоставляется с китайским текстом СЕРВЕРА и не зависит от языка
+  # консоли - не переводите эти строки.
+  "2b2t.xin":
+    templates: []
+    rules:
+      - id: 2b2t-xin-login-success
+        priority: 5
+        once: true
+        when:
+          types: [TITLE]
+          contains: ["登陆成功"]
+        actions:
+          - stage: LOGGED_IN
+          - log: "2b2t.xin: вход выполнен; используется предмет входа"
+          - selectSlot: 2
+          - useItem: MAIN_HAND
+      - id: 2b2t-xin-register
+        priority: 10
+        once: true
+        notStage: [LOGGED_IN, JOIN_MENU, JOINING]
+        when:
+          types: [TITLE]
+          contains: ["注册"]
+          notContains: ["登陆"]
+        actions:
+          - command: "reg {{password}} {{password}}"
+      - id: 2b2t-xin-login
+        priority: 20
+        cooldownMs: 2000
+        notStage: [LOGGED_IN, JOIN_MENU, JOINING]
+        when:
+          types: [TITLE]
+          contains: ["登陆"]
+          notContains: ["登陆成功"]
+        actions:
+          - command: "l {{password}}"
+      - id: 2b2t-xin-join-menu
+        priority: 30
+        when:
+          types: [WINDOW_OPEN]
+          stage: [LOGGED_IN]
+          any:
+            - contains: ["Game"]
+            - contains: ["戏"]
+            - contains: ["队"]
+            - contains: ["入"]
+        actions:
+          - stage: JOIN_MENU
+          - log: "2b2t.xin: меню входа открыто: {{text}}"
+      - id: 2b2t-xin-join-click
+        priority: 40
+        once: true
+        when:
+          types: [WINDOW_SLOT]
+          stage: [JOIN_MENU]
+          any:
+            - contains: ["Game"]
+            - contains: ["戏"]
+            - contains: ["队"]
+            - contains: ["入"]
+        actions:
+          - containerClick: { slot: "{{slot}}", button: 0 }
+          - stage: JOINING
+          - log: "2b2t.xin: нажат предмет входа в слоте {{slot}}"

@@ -1,0 +1,67 @@
+# EMLPga - 無頭機器人的推廣播報。
+#
+# 這裡的一切都可以在執行時用 'promo <子命令>' 修改（會寫回同一份檔案），
+# 所以本檔案只是起點，而不是唯一入口。
+
+enabled: false
+# zh_cn / en_us。缺鍵時回退 zh_cn，再回退鍵名本身。
+language: zh_cn
+
+schedule:
+  # 一「輪」 = 取訊息列表，然後逐條發送。
+  publicIntervalSeconds: 40
+  privateIntervalSeconds: 10
+  # public = 發到公屏；private = 輪流 '/msg <玩家>' 私聊每個不在黑名單的玩家。
+  mode: public
+  # 同一輪內兩條訊息之間的間隔。
+  gapSeconds: 4
+  # 輪間隔與條間隔在 [基礎 - 抖動, 基礎 + 抖動] 內隨機；0 = 關閉抖動。
+  jitterSeconds: 5
+  gapJitterSeconds: 3
+  # true = 每輪只隨機發一條，而不是整份列表。
+  randomOne: false
+  # 不連續發送兩條完全相同的文字（在隨機後綴之外的又一道保險）。
+  skipRepeats: true
+
+text:
+  # 追加短隨機尾讓每條都獨一無二，繞過「重複文字被靜音」的伺服器。
+  suffix:
+    enabled: true
+    length: 4
+  # 把連續數字替換成數學粗體字形。預設關閉：很多伺服器的用戶端字型
+  # 沒有該區塊的字形，數字會顯示為方塊。
+  mathFont:
+    enabled: false
+    burstMathFont: false
+    minDigits: 5
+
+greeting:
+  # 新玩家出現在 tab 列表時立刻打招呼。
+  enabled: false
+  # #name# 玩家名，#bot# 本機，#players# 在線人數。
+  format: "hi，#name#，公告機器人 #bot# 在線，輸入 /emlpga epa help 查看指令"
+
+burst:
+  # 主模式為 private 時並行執行的高速公屏迴圈。對應原外掛的「多執行緒」特性：
+  # 私聊輪次發給個人，burst 保持公屏活躍。
+  enabled: false
+  intervalSeconds: 2
+  durationSeconds: 30
+  # 兩個 burst 視窗之間的等待。
+  checkSeconds: 5
+  # 把主列表的修改鏡像到 burst 列表。
+  syncWithMain: false
+
+# 播報文字。#name# #players# #bot# #time# 在發送時替換。
+messages:
+  - "歡迎來到本服"
+  - "本機器人由 EML-HeadlessBOT 驅動"
+  - "有問題請在公屏提問，管理會盡快回覆"
+
+# burst 視窗的獨立列表；為空時回退到 'messages'。
+burstMessages:
+  - "本服正在正常運行"
+  - "在線玩家: #players#"
+
+# 私聊輪次永不發送的玩家。
+blacklist: []

@@ -153,6 +153,16 @@ public final class BotApi {
    }
 
    /**
+    * Classified chat history: private messages (vanilla /msg plus the per-server whisper patterns of
+    * {@code config/chatbox.yml}), public chat and system lines, each with sender, full text and extracted
+    * body. Safe to call from any thread - the inbox is synchronised, unlike world reads. Every classified
+    * line also fires {@code ChatClassifiedEvent} for reactive code.
+    */
+   public top.mcocet.hlbot.chatbox.ChatInbox chatBox() {
+      return top.mcocet.hlbot.chatbox.ChatBox.INSTANCE.inbox();
+   }
+
+   /**
     * Inbound packets the dispatch guard skipped because a vanilla handler hit a renderer, audio or GUI
     * object the headless client does not have. Zero is the normal value; a number that keeps growing means a
     * coupling site nobody has patched yet, and the world model may be missing those updates.

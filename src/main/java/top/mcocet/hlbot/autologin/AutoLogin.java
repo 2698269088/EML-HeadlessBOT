@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import net.minecraft.client.headless.BotConfig;
+import net.minecraft.client.headless.BotLang;
 import top.mcocet.hlbot.plugins.BotApi;
 import top.mcocet.hlbot.plugins.Plugin;
 
@@ -20,6 +21,7 @@ import top.mcocet.hlbot.plugins.Plugin;
  */
 public final class AutoLogin extends Plugin {
    private File file;
+   private TemplateLibrary library;
    private AutoLoginConfig config;
    private RuleEngine engine;
    private RuleListener listener;
@@ -30,7 +32,9 @@ public final class AutoLogin extends Plugin {
    private Boolean debugOverride;
 
    public void install(final File gameDirectory, final BotApi api) {
-      this.file = new File(gameDirectory, "autologin.yml");
+      this.file = eml.util.ConfigFiles.resolve(gameDirectory, "autologin.yml");
+      // The template library is its own editable config file, seeded from the bundled templates on first run.
+      this.library = new TemplateLibrary(eml.util.ConfigFiles.resolve(gameDirectory, "autologin-templates.yml"));
       this.engine = new RuleEngine(api);
       // Attach so getApi()/getLogger() are wired; autologin.yml itself is parsed by AutoLoginConfig.
       attach("AutoLogin", this.file, api);
@@ -61,7 +65,10 @@ public final class AutoLogin extends Plugin {
    /** Re-reads {@code autologin.yml} and reapplies the current server's profile without a restart. */
    public synchronized void reload() {
       try {
-         this.config = AutoLoginConfig.load(this.file);
+         if (this.library != null) {
+            this.library.reload();
+         }
+         this.config = AutoLoginConfig.load(this.file, this.library);
          this.applySelection();
       } catch (Exception failed) {
          this.getLogger().error("Could not read {}", this.file.getName(), failed);
@@ -140,7 +147,7 @@ public final class AutoLogin extends Plugin {
          return;
       }
 
-      try (InputStream template = AutoLogin.class.getResourceAsStream("/autologin/config.yml")) {
+      try (InputStream template = eml.util.LangTemplates.open(AutoLogin.class, "/autologin/config.yml", BotLang.code())) {
          if (template == null) {
             return;
          }
@@ -170,5 +177,9 @@ public final class AutoLogin extends Plugin {
 
    File file() {
       return this.file;
+   }
+
+   TemplateLibrary library() {
+      return this.library;
    }
 }

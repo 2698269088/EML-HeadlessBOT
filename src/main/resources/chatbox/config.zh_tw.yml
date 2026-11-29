@@ -1,0 +1,64 @@
+# EML-HeadlessBOT 訊息識別（ChatBox）
+# 把私聊和公屏區分開，並存進可讀的歷史收件匣：
+#   控制台：chatbox private [n] / chatbox public [n] / chatbox status / chatbox reload
+#   外掛：  getApi().chatBox().privateMessages(n) / publicMessages(n) / since(seq, n)
+#   事件：  每條分類結果觸發 ChatClassifiedEvent
+#
+# 原版 /msg 會被自動識別。下面的正則用於接住「把私聊（甚至公屏）當系統文字發」的伺服器。
+# 規則按順序匹配，首個命中生效；{{g1}}..{{g9}} 插值正則捕獲組。省略 sender/body 模板時，
+# 第 1 組作發送者、第 2 組作正文。含反斜線的正則建議用單引號。
+# 注意：正則匹配的是伺服器傳來的文字，與控制台語言無關，各語言版本保持一致。
+enabled: true
+historySize: 200
+
+private:
+  # Essentials / 原版風格的私聊裝飾
+  - regex: '(?i)^(\S+) whispers to you: (.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  # 中文伺服器常見格式
+  - regex: '^(\S+)\s*悄悄地(?:对你说|说)[:：]\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  - regex: '(?i)^\[?(?:私聊|私信|PM|MSG)\]?\s*(\S+)\s*(?:->|→|对|发给)\s*(?:me|我|你)?\s*[:：]\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+
+public:
+  # 原版風格的公屏裝飾 "<名字> 內容"，前面可能帶頻道標籤
+  - regex: '^\[?(?:世界|公屏|全局|G|L)\]?\s*<([^>]+)>\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  - regex: '^<([^>]+)>\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+
+# 按伺服器區分的檔案，匹配規則與 autologin.yml 相同：主機名或 主機:埠，不區分大小寫，
+# 按檔案順序取首個匹配項；匹配項的規則列表會替換上面的頂層規則。範例：
+#
+# servers:
+#   "play.example.com":
+#     private:
+#       - regex: '^\[DM\] (\S+): (.*)$'
+#         sender: "{{g1}}"
+#         body: "{{g2}}"
+#     public: []
+# 伺服器檔案按主機名（或 主機:埠）自動匹配，不區分大小寫，首個匹配生效。
+# 可自由修改 / 新增 / 刪除條目，然後執行 `chatbox reload`。下面隨附 2b2t.xin（參照 XinMetaPlugin）：
+# 私聊是系統訊息 "来自 X: 內容"，公屏是 "<X> 內容"。
+servers:
+  "2b2t.xin":
+    private:
+      - regex: '^来自\s+(\S+):\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+      - regex: '(?i)^(\S+) whispers to you: (.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+    public:
+      - regex: '^\[?(?:世界|公屏|全局|G|L)\]?\s*<([^>]+)>\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+      - regex: '^<([^>]+)>\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"

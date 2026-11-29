@@ -40,6 +40,16 @@ public final class BotRuntime {
       return ALWAYS_TRUE;
    }
 
+   /** Set once from {@code bot.yml}'s {@code chatReporting} before the client is constructed. */
+   public static void setChatReporting(final boolean enabled) {
+      chatReporting = enabled;
+   }
+
+   /** True only when {@code bot.yml} explicitly asks for vanilla chat reporting; off by default. */
+   public static boolean chatReporting() {
+      return chatReporting;
+   }
+
    /**
     * Called from the patched {@code Minecraft.runTick} with the level's own running state.
     *
@@ -88,6 +98,11 @@ public final class BotRuntime {
    // ---- console output sink ----
    private static final Deque<ReceivedLine> HISTORY = new ArrayDeque<>();
    private static volatile Consumer<ReceivedLine> sink;
+
+   // ---- chat reporting ----
+   // False (the default) keeps the client out of the report system: the Minecraft constructor donor builds a
+   // reporting context that stores nothing, and the chat-acknowledgement donor stops sending "seen messages".
+   private static volatile boolean chatReporting;
 
    // ---- tick clock diagnostics ----
    // "The world stopped moving but the console still reacts" is a frozen tick clock, not broken physics:

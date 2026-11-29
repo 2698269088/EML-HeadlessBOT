@@ -39,8 +39,13 @@ public final class RuleListener implements Listener {
                this.engine.handle(new Signal(Signal.Type.SYSTEM_CHAT, text, null, false));
             }
          } else {
-            String sender = "player".equals(event.getSender()) ? null : event.getSender();
-            this.engine.handle(new Signal(Signal.Type.PUBLIC_CHAT, text, sender, false));
+            // A vanilla /msg keeps its own signal type (and the binding's sender name), so rules can match
+            // private messages with types: [PRIVATE_CHAT]; everything else is public player chat.
+            boolean privateMessage = event.getKind() == ChatMessageEvent.Kind.PRIVATE;
+            String sender = privateMessage ? event.getSenderName()
+               : ("player".equals(event.getSender()) ? null : event.getSender());
+            this.engine.handle(new Signal(privateMessage ? Signal.Type.PRIVATE_CHAT : Signal.Type.PUBLIC_CHAT,
+               text, sender, false));
          }
       } catch (RuntimeException ignored) {
          // AutoLogin must never break the chat path.

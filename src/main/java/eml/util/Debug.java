@@ -59,11 +59,11 @@ public final class Debug {
    }
 
    /**
-    * Loads {@code <gameDir>/bot.yml}. Called by the agent at premain and by {@code BotConfig} when the bot
-    * reads its own configuration; the second call is harmless because the same values are parsed.
+    * Loads {@code <gameDir>/config/bot.yml}. Called by the agent at premain and by {@code BotConfig} when the
+    * bot reads its own configuration; the second call is harmless because the same values are parsed.
     */
    public static synchronized void load(final File gameDirectory) {
-      File configFile = new File(gameDirectory, "bot.yml");
+      File configFile = ConfigFiles.resolve(gameDirectory, "bot.yml");
 
       if (configFile.isFile()) {
          try (InputStream stream = Files.newInputStream(configFile.toPath())) {

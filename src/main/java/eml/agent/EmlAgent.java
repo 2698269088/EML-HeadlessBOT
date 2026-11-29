@@ -58,7 +58,7 @@ public final class EmlAgent {
 
    private static void install(final Instrumentation instrumentation) {
       EmlAgent.instrumentation = instrumentation;
-      // The debug switches live in <gameDir>/bot.yml, which BotConfig reads much later, so the agent parses
+      // The debug switches live in <gameDir>/config/bot.yml, which BotConfig reads much later, so the agent parses
       // the same block itself: hooks installed by these rules consult eml.util.Debug at runtime. The game
       // directory is handed over as a property by the bootstrap, because premain runs before any argument
       // parsing and must still read the very same file as the bot.

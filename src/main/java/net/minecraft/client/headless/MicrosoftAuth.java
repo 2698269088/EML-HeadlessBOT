@@ -62,7 +62,7 @@ public final class MicrosoftAuth {
     * device-code flow.
     */
    public static MicrosoftSession login(final ConsoleIO io, final File gameDirectory) throws MicrosoftAuthException {
-      File file = new File(gameDirectory, "session.yml");
+      File file = eml.util.ConfigFiles.resolve(gameDirectory, "session.yml");
       MicrosoftSession cached = MicrosoftSession.load(file);
 
       if (cached != null && cached.accessToken() != null && !cached.accessToken().isBlank()) {

@@ -16,9 +16,9 @@ bot.yml
 *.iml
 
 # ---- 第三方参考项目（不属于本仓库）----
-/baritone-1.21.4/
 /neoforge/
 /xinbot-master/
+/XinMetaPlugin-main/
 
 # ---- 无头化精简移除的死代码存档 ----
 /_removed_round2/

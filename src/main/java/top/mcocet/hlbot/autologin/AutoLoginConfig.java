@@ -35,7 +35,7 @@ final class AutoLoginConfig {
       this.servers = servers;
    }
 
-   static AutoLoginConfig load(final File file) {
+   static AutoLoginConfig load(final File file, final TemplateLibrary library) {
       if (!file.isFile()) {
          return empty();
       }
@@ -48,7 +48,7 @@ final class AutoLoginConfig {
          boolean debug = YamlUtil.bool(map.get("debug"), false);
          Map<String, String> credentials = flat(map.get("credentials"));
          Map<String, String> variables = flat(map.get("variables"));
-         List<Rule> rules = parseRules(map);
+         List<Rule> rules = parseRules(map, library);
 
          List<ServerProfile> servers = new ArrayList<>();
          for (Map.Entry<String, Object> entry : YamlUtil.map(map.get("servers")).entrySet()) {
@@ -58,7 +58,7 @@ final class AutoLoginConfig {
                profile.containsKey("enabled") ? YamlUtil.bool(profile.get("enabled"), true) : null,
                profile.containsKey("debug") ? YamlUtil.bool(profile.get("debug"), false) : null,
                flat(profile.get("variables")),
-               parseRules(profile)
+               parseRules(profile, library)
             ));
          }
 
@@ -72,10 +72,12 @@ final class AutoLoginConfig {
       return new AutoLoginConfig(false, false, Map.of(), Map.of(), List.of(), List.of());
    }
 
-   private static List<Rule> parseRules(final Map<String, Object> map) {
+   private static List<Rule> parseRules(final Map<String, Object> map, final TemplateLibrary library) {
       List<Rule> rules = new ArrayList<>();
-      for (String template : YamlUtil.strings(map.get("templates"))) {
-         rules.addAll(TemplateLibrary.expand(template));
+      if (library != null) {
+         for (String template : YamlUtil.strings(map.get("templates"))) {
+            rules.addAll(library.expand(template));
+         }
       }
 
       Object custom = map.get("rules");

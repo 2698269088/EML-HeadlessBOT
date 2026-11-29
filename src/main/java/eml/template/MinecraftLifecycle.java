@@ -91,6 +91,18 @@ public final class MinecraftLifecycle {
       if (botConfig != null) {
          self.options.autoJump().set(botConfig.autoJump());
       }
+      // A headless bot must always be able to talk. 'chatVisibility' is not a display preference here: it
+      // feeds ChatAbilities, and SYSTEM refuses player chat while HIDDEN refuses chat *and* commands - the
+      // client then answers with "chat restricted in client settings" and never sends the packet. Anything
+      // that writes options.txt (a real client sharing the directory, an old run) could leave the bot mute,
+      // so the value is forced back to FULL on every start.
+      net.minecraft.world.entity.player.ChatVisiblity visibility = self.options.chatVisibility().get();
+      if (visibility != net.minecraft.world.entity.player.ChatVisiblity.FULL) {
+         self.options.chatVisibility().set(net.minecraft.world.entity.player.ChatVisiblity.FULL);
+         eml.hooks.BotRuntime.log().warn(
+            "[bot] options.txt said chatVisibility={} - forced to FULL so chat and commands are not restricted",
+            visibility);
+      }
       self.commandHistory = new CommandHistory(self.gameDirectory.toPath());
       self.packetProcessor = new PacketProcessor(self.gameThread);
       self.profileKeyPairManager = self.offlineDeveloperMode
@@ -107,7 +119,13 @@ public final class MinecraftLifecycle {
       // animateTick when they spawn falling-leaf particles, so it is not render-only in practice: without it
       // the world tick died on Minecraft.getBlockColors() being null one tick after joining.
       self.blockColors = net.minecraft.client.color.block.BlockColors.createDefault();
-      self.reportingContext = ReportingContext.create(ReportEnvironment.local(), self.userApiService);
+      // Chat reporting: vanilla builds an evidence log plus an uploader here. With reporting off (the
+      // default) both are replaced by no-op versions, so nothing can be collected or sent; with
+      // 'chatReporting: true' this is exactly the vanilla line.
+      self.reportingContext = eml.hooks.BotRuntime.chatReporting()
+         ? ReportingContext.create(ReportEnvironment.local(), self.userApiService)
+         : new ReportingContext(eml.hooks.BotReporting.DISABLED_SENDER, ReportEnvironment.local(),
+            new eml.hooks.BotReporting.DiscardChatLog());
       self.gameLoadFinished = true;
       eml.hooks.BotRuntime.log().info("Headless client initialised for user '{}' (version {})", self.user.getName(), self.launchedVersion);
    }

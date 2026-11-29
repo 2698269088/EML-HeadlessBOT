@@ -44,10 +44,32 @@ public final class BotWorld {
    /** Air, grass, snow layer...: a block can be placed into it. */
    public static final int REPLACEABLE = 1 << 7;
 
-   private static final int CACHE_LIMIT = 300_000;
-   private static final Info UNKNOWN_INFO = new Info(UNKNOWN, -1.0F);
+   // ---- Vanilla-style path categories: what a cell IS, independent of the passability flags above.
+   // The navigator's cost table prices them; -only facts live here, preferences live in the caller. ----
 
-   private record Info(int flags, float hardness) {
+   /** Nothing special: ordinary ground or open air. */
+   public static final int KIND_NORMAL = 0;
+   /** A sticky floor (honey block): standable, but slow to cross. */
+   public static final int KIND_STICKY = 1;
+   /** A floor that hurts when stood on (magma block): standable, priced high instead of forbidden. */
+   public static final int KIND_DANGER_FLOOR = 2;
+   /** Fire, soul fire, or a burning campfire: a hazard source, never entered. */
+   public static final int KIND_FIRE = 3;
+   /** Lava, including a lava cauldron: a hazard source, never entered. */
+   public static final int KIND_LAVA = 4;
+   /** Cactus or sweet berry bush: a hazard source, never entered. */
+   public static final int KIND_PRICKLE = 5;
+   /** Powder snow: a hazard source, never entered. */
+   public static final int KIND_SNOW = 6;
+   /** Cobweb: a hazard source, never entered. */
+   public static final int KIND_WEB = 7;
+   /** Water (same information as the WATER flag, carried in the category for table lookups). */
+   public static final int KIND_WATER = 8;
+
+   private static final int CACHE_LIMIT = 300_000;
+   private static final Info UNKNOWN_INFO = new Info(UNKNOWN, -1.0F, KIND_NORMAL);
+
+   private record Info(int flags, float hardness, int kind) {
    }
 
    private final Supplier<ClientLevel> levels;
@@ -65,6 +87,14 @@ public final class BotWorld {
    /** Block hardness as vanilla sees it; {@code -1} means unbreakable or unknown. */
    public float hardness(final int x, final int y, final int z) {
       return this.info(x, y, z).hardness();
+   }
+
+   /**
+    * The vanilla-style path category of that cell ({@code KIND_*} constants): the fact the navigator's
+    * cost table prices. Unknown chunks answer {@link #KIND_NORMAL}, so missing data never invents danger.
+    */
+   public int pathKind(final int x, final int y, final int z) {
+      return this.info(x, y, z).kind();
    }
 
    public boolean isOpen(final int x, final int y, final int z) {
@@ -175,6 +205,7 @@ public final class BotWorld {
       boolean solid = state.blocksMotion();
       boolean liquid = state.liquid();
       boolean hazard = hazard(state);
+      int kind = kindOf(state);
 
       int flags = 0;
       if (!solid && !hazard) {
@@ -185,7 +216,10 @@ public final class BotWorld {
          flags |= SOLID;
       }
 
-      if (solid && !hazard && standableTop(level, pos, state)) {
+      // A floor that merely hurts (magma) still carries a body: it is priced by the path cost table
+      // instead of being refused outright, the way vanilla mobs stand on it when nothing else is cheaper.
+      boolean bearable = !hazard || kind == KIND_DANGER_FLOOR;
+      if (solid && bearable && standableTop(level, pos, state)) {
          flags |= FLOOR;
       }
 
@@ -210,7 +244,50 @@ public final class BotWorld {
          flags |= BREAKABLE;
       }
 
-      return new Info(flags, hardness);
+      return new Info(flags, hardness, kind);
+   }
+
+   /**
+    * The vanilla-style category of a block: hazard sources first (they also drive the neighbourhood
+    * penalty), then the special floors a body can stand on at a price, then water, then everything else.
+    */
+   private static int kindOf(final BlockState state) {
+      Block block = state.getBlock();
+      if (block == Blocks.FIRE || block == Blocks.SOUL_FIRE
+         || block == Blocks.CAMPFIRE || block == Blocks.SOUL_CAMPFIRE) {
+         return KIND_FIRE;
+      }
+
+      if (block == Blocks.MAGMA_BLOCK) {
+         return KIND_DANGER_FLOOR;
+      }
+
+      if (block == Blocks.CACTUS || block == Blocks.SWEET_BERRY_BUSH) {
+         return KIND_PRICKLE;
+      }
+
+      if (block == Blocks.POWDER_SNOW || block == Blocks.POWDER_SNOW_CAULDRON) {
+         return KIND_SNOW;
+      }
+
+      if (block == Blocks.COBWEB) {
+         return KIND_WEB;
+      }
+
+      if (block == Blocks.LAVA || block == Blocks.LAVA_CAULDRON
+         || state.getFluidState().is(FluidTags.LAVA)) {
+         return KIND_LAVA;
+      }
+
+      if (block == Blocks.HONEY_BLOCK) {
+         return KIND_STICKY;
+      }
+
+      if (state.getFluidState().is(FluidTags.WATER)) {
+         return KIND_WATER;
+      }
+
+      return KIND_NORMAL;
    }
 
    /**

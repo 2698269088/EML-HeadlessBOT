@@ -1222,7 +1222,7 @@ public final class Commands {
 
          Thread worker = new Thread(() -> {
             try {
-               MicrosoftSession account = MicrosoftAuth.deviceCodeLogin(io, new File(session.gameDirectory(), "session.yml"));
+               MicrosoftSession account = MicrosoftAuth.deviceCodeLogin(io, eml.util.ConfigFiles.resolve(session.gameDirectory(), "session.yml"));
                io.print(BotLang.get("bot.mslogin.restart_required", account.name()));
             } catch (MicrosoftAuthException e) {
                io.printError(BotLang.get("bot.mslogin.failed", e.getMessage()));

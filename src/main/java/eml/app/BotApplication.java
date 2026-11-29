@@ -41,7 +41,7 @@ import top.mcocet.hlbot.plugins.BotPlugins;
  * <p>Useful flags: {@code --viewDistance auto|N} (chunks reported to the server; {@code auto}, the default,
  * follows the server's own view distance, a number caps it), {@code --online true}, {@code --gameDir path}.
  *
- * <p>Persistent config: {@code <gameDir>/bot.yml} stores username/server/port/online/viewDistance.
+ * <p>Persistent config: {@code <gameDir>/config/bot.yml} stores username/server/port/online/viewDistance.
  * With a complete file the bot skips the questionnaire and connects on its own; with a missing or
  * incomplete one it runs interactively and writes back whatever the user provides, so the next start
  * is automatic. Flags override the file per run.
@@ -68,8 +68,13 @@ public final class BotApplication {
       File gameDirectory = new File(args.getOrDefault("gameDir", args.getOrDefault("cwd", ".")));
       // Persistent config (bot.yml): a missing or incomplete file means interactive setup;
       // a complete one connects automatically. Command-line flags always win over the file.
-      BotConfig config = BotConfig.load(new File(gameDirectory, "bot.yml"));
+      BotConfig config = BotConfig.load(eml.util.ConfigFiles.resolve(gameDirectory, "bot.yml"));
       BotStatusBar.setEnabled(config.statusBar());
+      // Chat reporting: off unless bot.yml asks for it. Set before the client is built, because the
+      // Minecraft constructor decides whether an evidence log and an uploader exist at all.
+      eml.hooks.BotRuntime.setChatReporting(config.chatReporting());
+      LOGGER.info("[bot] chat reporting {}",
+         config.chatReporting() ? "enabled" : "disabled (no evidence log, no seen-message acks, no upload)");
       // JLine terminal (tab completion / highlighting / history); log lines print above the
       // input line via JLineLogAppender from here on. Falls back to plain I/O without a tty.
       BotTerminal.init(gameDirectory.toPath());
@@ -154,6 +159,15 @@ public final class BotApplication {
          config.setNavigationRecord(record);
          config.save();
       }, new java.io.File(gameDirectory, "navigation.net"), new java.io.File(gameDirectory, "debug/nav-experience.tsv"));
+      // Driving mode (navigation.drive): who presses the walking keys - the rule follower, the per-tick
+      // driving network with a rule fallback, or the network alone. 'goto drive' switches at runtime and
+      // persists here; the custom pilot model lives next to the strategy model, same rollback convention.
+      top.mcocet.hlbot.nav.Navigator.INSTANCE.installDrive(config.navigationDrive(), mode -> {
+         config.setNavigationDrive(mode);
+         config.save();
+      }, new java.io.File(gameDirectory, "pilot.net"));
+      // The pilot's far-field reach (navigation.viewRadius, default 32 blocks = two chunks).
+      top.mcocet.hlbot.nav.Navigator.INSTANCE.setViewRadius(config.navigationViewRadius());
       Commands.register(new top.mcocet.hlbot.nav.GotoCommand());
 
       // SuperPearl (`sp`): walk to a pearl button, press it and let the pearl carry the body home. Same
@@ -182,6 +196,10 @@ public final class BotApplication {
       // Built-in AutoLogin: rule-action login flow driven by autologin.yml, with the password coming
       // from bot.yml. Installed once at startup; its listener stays active and resets on every connect.
       installAutoLogin(gameDirectory);
+
+      // Built-in ChatBox: classifies private/public chat (vanilla /msg plus per-server patterns from
+      // config/chatbox.yml) into a readable inbox, exposed to plugins through BotApi.chatBox().
+      installChatBox(gameDirectory);
 
       String server = args.getOrDefault("server", args.getOrDefault("address", config.server()));
       if (!server.isEmpty()) {
@@ -225,12 +243,12 @@ public final class BotApplication {
     * decides whether the campaign, the greeter and the console command are armed at all.
     */
    private static void installPromo(final File gameDirectory) {
-      File promoFile = new File(gameDirectory, "promo.yml");
+      File promoFile = eml.util.ConfigFiles.resolve(gameDirectory, "promo.yml");
       boolean enabled = false;
 
       try {
          if (!promoFile.isFile()) {
-            try (java.io.InputStream template = BotApplication.class.getResourceAsStream("/promo/config.yml")) {
+            try (java.io.InputStream template = eml.util.LangTemplates.open(BotApplication.class, "/promo/config.yml", BotLang.code())) {
                if (template != null) {
                   java.nio.file.Files.copy(template, promoFile.toPath());
                }
@@ -277,6 +295,19 @@ public final class BotApplication {
       autoLogin.onLoad();
       autoLogin.onEnable();
       Commands.register(new top.mcocet.hlbot.autologin.AutoLoginCommand(autoLogin));
+   }
+
+   /**
+    * Wires the built-in message classification. {@code chatbox.yml} sits next to {@code bot.yml} in the
+    * config folder and is seeded from the bundled template on first run; the listener stays registered
+    * across reconnects and re-selects its per-server pattern profile on every login.
+    */
+   private static void installChatBox(final File gameDirectory) {
+      top.mcocet.hlbot.chatbox.ChatBox chatBox = top.mcocet.hlbot.chatbox.ChatBox.INSTANCE;
+      chatBox.install(gameDirectory, top.mcocet.hlbot.plugins.BotPlugins.api());
+      chatBox.onLoad();
+      chatBox.onEnable();
+      Commands.register(new top.mcocet.hlbot.chatbox.ChatBoxCommand(chatBox));
    }
 
    private static String ask(final BufferedReader reader, final String question, final String defaultValue) {      // Same blue input colour as the console prompt (see ConsoleIO), but only when a capable terminal

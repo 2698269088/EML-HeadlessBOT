@@ -5,9 +5,9 @@ import java.util.Locale;
 /**
  * The plugin-facing trip API: walking, elytra travel and vehicle riding, in plain primitives.
  *
- * <p>Every call only queues a request; {@link Navigator} applies it on the client thread at the start of the
- * next tick. That is what makes this class safe to call from an event handler, a scheduled task, an async
- * worker or a plugin's own thread - nothing here touches the world, the input keys or a game type.
+ * <p>Every call only queues a request; {@link Navigator} applies it on the client thread at the start of
+ * the next tick. That is what makes this class safe to call from an event handler, a scheduled task, an
+ * async worker or a plugin's own thread - nothing here touches the world, the input keys or a game type.
  *
  * <p>Obtained from {@code BotApi#navigation()} ({@code api.navigation().walk(100, 64, 200)}), one instance
  * shared by all plugins, because a bot can only be one place at a time: a new request replaces the trip in

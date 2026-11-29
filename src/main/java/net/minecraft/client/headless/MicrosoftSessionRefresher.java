@@ -44,7 +44,7 @@ public final class MicrosoftSessionRefresher {
 
    public MicrosoftSessionRefresher(final HeadlessSession session, final MicrosoftSession initial, final long periodMinutes) {
       this.session = session;
-      this.sessionFile = new File(session.gameDirectory(), "session.yml");
+      this.sessionFile = eml.util.ConfigFiles.resolve(session.gameDirectory(), "session.yml");
       this.periodMinutes = periodMinutes;
       this.identityUuid = initial.uuid();
       this.current = initial;

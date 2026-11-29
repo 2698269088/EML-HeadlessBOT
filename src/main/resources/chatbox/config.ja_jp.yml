@@ -1,0 +1,68 @@
+# EML-HeadlessBOT メッセージ分類（ChatBox）
+# 私信と全体チャットを区別し、読める履歴ボックスに保存します:
+#   コンソール: chatbox private [n] / chatbox public [n] / chatbox status / chatbox reload
+#   プラグイン: getApi().chatBox().privateMessages(n) / publicMessages(n) / since(seq, n)
+#   イベント: 分類された各行が ChatClassifiedEvent を発火
+#
+# バニラの /msg は自動認識されます。下のパターンは、私信（や全体チャット）を
+# システムテキストとして送るサーバーを捕捉します。ルールは順に評価され、最初の
+# 一致が有効。{{g1}}..{{g9}} は正規表現のキャプチャグループを補間します。
+# sender/body テンプレートを省略すると、グループ1が送信者、グループ2が本文に
+# なります。バックスラッシュを含む正規表現はシングルクォートで書いてください。
+# 注意: 正規表現はサーバーのテキストと照合されるもので、コンソール言語には
+# 依存しません。全言語バージョンで同一です。
+enabled: true
+historySize: 200
+
+private:
+  # Essentials / バニラ風の私信装飾
+  - regex: '(?i)^(\S+) whispers to you: (.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  # 中国サーバーでよくある形式
+  - regex: '^(\S+)\s*悄悄地(?:对你说|说)[:：]\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  - regex: '(?i)^\[?(?:私聊|私信|PM|MSG)\]?\s*(\S+)\s*(?:->|→|对|发给)\s*(?:me|我|你)?\s*[:：]\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+
+public:
+  # バニラ風の全体チャット装飾 "<名前> 内容"、先頭にチャンネルタグが付く場合も
+  - regex: '^\[?(?:世界|公屏|全局|G|L)\]?\s*<([^>]+)>\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  - regex: '^<([^>]+)>\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+
+# サーバー別プロファイル。一致ルールは autologin.yml と同じ: ホスト名または
+# ホスト:ポート、大文字小文字を区別せず、ファイル順で最初の一致が勝ちます。
+# 一致したプロファイルは上のトップレベルルールを置き換えます。例:
+#
+# servers:
+#   "play.example.com":
+#     private:
+#       - regex: '^\[DM\] (\S+): (.*)$'
+#         sender: "{{g1}}"
+#         body: "{{g2}}"
+#     public: []
+# サーバープロファイルはホスト名（または ホスト:ポート）で自動一致、大文字小文字を区別せず、
+# 最初の一致が勝ちます。自由に編集 / 追加 / 削除し、`chatbox reload` で適用。以下に 2b2t.xin を
+# 同梱（XinMetaPlugin 準拠）: 私信はシステム行 "来自 X: 内容"、全体は "<X> 内容"。
+servers:
+  "2b2t.xin":
+    private:
+      - regex: '^来自\s+(\S+):\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+      - regex: '(?i)^(\S+) whispers to you: (.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+    public:
+      - regex: '^\[?(?:世界|公屏|全局|G|L)\]?\s*<([^>]+)>\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+      - regex: '^<([^>]+)>\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"

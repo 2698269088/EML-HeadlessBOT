@@ -164,7 +164,7 @@ public final class SuperPearl implements BotCommand {
     */
    public void install(final File gameDirectory, final BotControls controls, final BotWorld world,
                        final NavOutput output) {
-      this.file = new File(gameDirectory, "superpearl.yml");
+      this.file = eml.util.ConfigFiles.resolve(gameDirectory, "superpearl.yml");
       this.controls = controls;
       this.world = world;
       this.output = output;
@@ -977,6 +977,10 @@ public final class SuperPearl implements BotCommand {
       root.put("buttons", buttons);
 
       try {
+         File parent = this.file.getParentFile();
+         if (parent != null) {
+            parent.mkdirs();
+         }
          Files.writeString(this.file.toPath(), HEADER + dump(root), StandardCharsets.UTF_8);
       } catch (Exception failed) {
          this.output.error("superpearl.write_failed", String.valueOf(failed));

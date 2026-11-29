@@ -48,7 +48,7 @@ public final class AutoLoginCommand implements Commands.Command {
             this.autoLogin.reload();
             io.print("[autologin] reloaded");
          }
-         case "templates" -> io.print("[autologin] templates: " + TemplateLibrary.names());
+         case "templates" -> io.print("[autologin] templates: " + this.autoLogin.library().names());
          case "debug" -> {
             boolean enabled;
             if (args.size() == 1) {

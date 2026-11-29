@@ -333,9 +333,9 @@ public final class BotControls {
 
    /**
     * Turns creative flight off. A walking bot must never be flying: in creative the jump key is also the
-    * ascend key, so one step-up would turn into a take-off (Baritone clears the same flag every movement
-    * tick). The server reconciles on its own - this is the client's own ability flag, exactly as vanilla
-    * edits it when the player double-taps jump.
+    * ascend key, so one step-up would turn into a take-off, and the flag never clears itself. The server
+    * reconciles on its own - this is the client's own ability flag, exactly as vanilla edits it when the
+    * player double-taps jump.
     */
    public void clearFlight() {
       LocalPlayer player = this.player();
@@ -997,8 +997,9 @@ public final class BotControls {
    }
 
    /**
-    * Opens the elytra the way Running does: cut creative flight, then send {@code START_FALL_FLYING} directly.
-    * This is the optional alternative to the vanilla jump-key click produced by {@link #setJump(boolean)}.
+    * Opens the elytra deterministically: cut creative flight, then send {@code START_FALL_FLYING}
+    * directly. This is the optional alternative to the vanilla jump-key click produced by
+    * {@link #setJump(boolean)}.
     */
    public boolean openElytra() {
       Minecraft client = this.clients.get();

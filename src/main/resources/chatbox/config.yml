@@ -1,0 +1,65 @@
+# EML-HeadlessBOT message classification (ChatBox)
+# Tells private messages apart from public chat and keeps them in a readable inbox:
+#   console:  chatbox private [n] / chatbox public [n] / chatbox status / chatbox reload
+#   plugins:  getApi().chatBox().privateMessages(n) / publicMessages(n) / since(seq, n)
+#   events:   ChatClassifiedEvent fires for every classified line
+#
+# Vanilla /msg is recognised automatically. The patterns below catch servers that deliver
+# whispers (or even public chat) as plain SYSTEM lines. They run in order, first match wins;
+# {{g1}}..{{g9}} interpolate the regex capture groups. With no sender/body templates, group 1
+# is the sender and group 2 the body when present. Write regexes containing backslashes in
+# single quotes.
+enabled: true
+historySize: 200
+
+private:
+  # Essentials / vanilla-style whisper decoration
+  - regex: '(?i)^(\S+) whispers to you: (.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  # Common Chinese server formats
+  - regex: '^(\S+)\s*悄悄地(?:对你说|说)[:：]\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  - regex: '(?i)^\[?(?:私聊|私信|PM|MSG)\]?\s*(\S+)\s*(?:->|→|对|发给)\s*(?:me|我|你)?\s*[:：]\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+
+public:
+  # Vanilla-style public decoration "<Name> text", optionally behind a channel tag
+  - regex: '^\[?(?:世界|公屏|全局|G|L)\]?\s*<([^>]+)>\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+  - regex: '^<([^>]+)>\s*(.*)$'
+    sender: "{{g1}}"
+    body: "{{g2}}"
+
+# Per-server profiles, same matching rules as autologin.yml: host or host:port, case-insensitive,
+# first match in file order wins; a matching profile REPLACES the pattern lists above. Example:
+#
+# servers:
+#   "play.example.com":
+#     private:
+#       - regex: '^\[DM\] (\S+): (.*)$'
+#         sender: "{{g1}}"
+#         body: "{{g2}}"
+#     public: []
+# Server profiles are matched automatically by host (or host:port), case-insensitive, first match wins.
+# Edit / add / delete entries freely, then run `chatbox reload`. 2b2t.xin ships below (per XinMetaPlugin):
+# private is the system line "来自 X: msg", public is "<X> msg".
+servers:
+  "2b2t.xin":
+    private:
+      - regex: '^来自\s+(\S+):\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+      - regex: '(?i)^(\S+) whispers to you: (.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+    public:
+      - regex: '^\[?(?:世界|公屏|全局|G|L)\]?\s*<([^>]+)>\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"
+      - regex: '^<([^>]+)>\s*(.*)$'
+        sender: "{{g1}}"
+        body: "{{g2}}"

@@ -9,42 +9,46 @@ import java.util.PriorityQueue;
 import eml.action.BotWorld;
 
 /**
- * Grid A* over the cells a player body can occupy, using the terrain facts {@link BotWorld} already keeps.
+ * Grid search over the cells a player body can occupy, reading nothing but the terrain flags
+ * {@link BotWorld} maintains.
  *
- * <p>No {@code net.minecraft} type appears here: the search reads {@link BotWorld} flags and writes plain
- * step records, which is what lets the whole nav package be driven from a player snapshot.
+ * <p>No {@code net.minecraft} type crosses into this class: the search consumes flag bits and produces
+ * plain coordinate steps, which is why the whole navigation package runs against a player snapshot and can
+ * be exercised without a game instance.
  *
- * <p>Vanilla's own {@code PathNavigation} is not reusable: it belongs to the server's mob AI, needs a real
- * {@code Level} with a chunk source and answers for entity-sized hitboxes. A client only holds the chunks
- * inside its view distance, so "chunk not loaded" is treated as "not passable" - walking into unknown ground
- * is how a bot ends up falling out of the world.
+ * <p>The vanilla {@code PathNavigation} cannot be reused here: it is part of the server's mob AI, expects
+ * a full {@code Level} with its chunk source and answers for entity hitboxes. A client holds only the
+ * chunks inside its view distance, so "chunk not loaded" is answered as "not passable" - stepping onto
+ * unknown ground is how a bot walks off the edge of the world.
  *
- * <p>The move set is every way a keyboard can get a body somewhere:
+ * <p>The move set covers every way plain keyboard input can move a body:
  *
  * <ul>
- *   <li>{@link StepKind#WALK} - a standable neighbour, straight or diagonal (a diagonal only when both
- *       cardinal neighbours are free, so the body never clips a corner);</li>
- *   <li>{@link StepKind#STEP_UP} - one block up, produced by holding jump;</li>
- *   <li>{@link StepKind#DROP} - walking off a ledge. Three blocks on dry ground (the deepest fall without
- *       damage), and far deeper when the landing is water;</li>
- *   <li>{@link StepKind#SWIM} - a water cell, including rising and sinking inside a water column;</li>
- *   <li>{@link StepKind#CLIMB} - up or down a ladder, vine or scaffolding column;</li>
- *   <li>{@link StepKind#DIG} - entering a cell that is still solid: the follower breaks it first. What is
- *       worth breaking is decided by {@link DigCost}, so a pickaxe turns stone into a normal move while a
- *       bare hand does not;</li>
- *   <li>{@link StepKind#DIG_DOWN} - a shaft straight down, only where there is dry, solid floor below.</li>
+ *   <li>{@link StepKind#WALK} - into a standable neighbour, sideways or diagonally. A diagonal exists only
+ *       when both orthogonal neighbours are clear, so the body never squeezes past a corner;</li>
+ *   <li>{@link StepKind#STEP_UP} - one block higher, done by holding the jump key;</li>
+ *   <li>{@link StepKind#PARKOUR} - a running jump across a one- or two-cell gap of open air;</li>
+ *   <li>{@link StepKind#DROP} - leaving a ledge. Up to three blocks onto dry ground (the deepest harmless
+ *       fall), much further when the landing cell is water;</li>
+ *   <li>{@link StepKind#SWIM} - a water cell, including straight up or down inside one water column;</li>
+ *   <li>{@link StepKind#CLIMB} - along a ladder, vine or scaffolding column, both directions;</li>
+ *   <li>{@link StepKind#DIG} - into a cell that is still occupied: the follower clears it first. Whether a
+ *       block is worth clearing is answered by {@link DigCost}, so carrying a pickaxe makes stone an
+ *       ordinary move while bare hands do not;</li>
+ *   <li>{@link StepKind#DIG_DOWN} - a vertical shaft, allowed only above dry solid floor.</li>
  * </ul>
  *
- * <p>Costs are in "steps": a walk is 1.0 (1.5 diagonally), a swim 2.0, a climb 1.6, a step up 1.9, a drop
- * grows with its height, and a dig carries its own mining time. The heuristic is octile horizontal plus
- * vertical, which keeps A* fast on open terrain.
+ * <p>Costs are abstract "steps": a walk is 1.0 (1.5 diagonally), a swim 2.0, a climb 1.6, stepping up 1.9,
+ * a drop grows with its depth, and clearing a block carries its own mining time. The distance estimate is
+ * octile in the horizontal plane plus plain vertical difference, which keeps the search quick on open
+ * terrain.
  */
 public final class Pathfinder {
-   /** How the follower enters a cell, and therefore which keys it has to press. */
+   /** How the follower physically enters a cell, and therefore which keys it has to press. */
    public enum StepKind {
       WALK,
       STEP_UP,
-      /** A sprint jump over a gap: no block under the cells in between. */
+      /** A running jump over open air: nothing solid under the cells in between. */
       PARKOUR,
       DROP,
       SWIM,
@@ -53,14 +57,15 @@ public final class Pathfinder {
       DIG_DOWN
    }
 
-   /** One cell of a route, in the order it has to be visited. */
+   /** One cell of a finished route, in the order it has to be visited. */
    public record Step(int x, int y, int z, StepKind kind) {
    }
 
    /**
-    * A search outcome. {@link #found()} is false when {@link #failure()} says why; {@link #partial()} marks a
-    * best-effort route that ends short of the goal because the node budget ran out. Baritone keeps the node
-    * closest to the goal for exactly this case, so a long trip makes progress instead of failing outright.
+    * The answer to one search. When nothing works, {@link #found()} is false and {@link #failure()} says
+    * why; {@link #partial()} marks a route that stops at the reachable cell nearest the goal because the
+    * work budget ran out first. Returning that best-effort route lets a long request keep moving instead
+    * of reporting failure from the starting line.
     */
    public record Result(List<Step> steps, int visited, long millis, String failure, boolean partial) {
       public boolean found() {
@@ -69,269 +74,327 @@ public final class Pathfinder {
    }
 
    /**
-    * Ticks the best tool on hand needs for a cell, or {@code -1} when it cannot be broken at all. Supplied
-    * by the caller because only the client knows the inventory.
+    * Ticks the best carried tool needs for a cell, or {@code -1} when the block must not be broken at all.
+    * Supplied by the caller, because only the client side knows the inventory.
     */
    public interface DigCost {
       int ticks(BotWorld world, int x, int y, int z);
    }
 
    /**
-    * Search bounds. {@code maxNodes} caps the work one plan may do, {@code maxDrop} the deepest fall on dry
-    * ground, {@code maxWaterFall} the deepest drop into water, {@code maxDigTicks} the slowest block worth
-    * mining, and the radii keep a route from wandering off into terrain the client does not hold.
+    * Search limits. {@code maxNodes} caps the work one plan may spend, {@code maxDrop} the deepest fall
+    * onto dry ground, {@code maxWaterFall} the deepest dive into water, {@code maxDigTicks} the slowest
+    * block still worth mining, and the radii keep the search inside terrain the client holds.
     */
    public record Options(int maxNodes, int maxDrop, int maxWaterFall, int maxDigTicks, boolean allowDig,
                          boolean allowSwim, boolean allowClimb, int maxRadius, int maxRise) {
       public static final Options DEFAULT = new Options(8000, 3, 24, 200, true, true, true, 96, 12);
    }
 
-   private static final int[][] CARDINAL = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-   private static final int[][] DIAGONAL = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+   // Cost table, in abstract steps. Mining and falling add their own scaled terms on top.
+   private static final double WALK_COST = 1.0;
+   private static final double CORNER_COST = 1.5;
+   private static final double LADDER_COST = 1.6;
+   private static final double ASCEND_COST = 1.9;
+   private static final double ASCEND_WET_EXTRA = 0.6;
+   private static final double SWIM_COST = 2.0;
+   private static final double SWIM_VERTICAL_COST = 2.4;
+   private static final double MINE_COST = 2.0;
+   private static final double SHAFT_COST = 2.5;
+   private static final double TICKS_TO_STEPS = 0.02;
+   private static final double LEAP_COST = 2.4;
+   private static final double LEAP_GAP_EXTRA = 0.6;
+   private static final double FALL_DRY_PER_BLOCK = 0.6;
+   private static final double FALL_WET_PER_BLOCK = 0.15;
+
+   private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+   private static final int[][] CORNERS = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
 
    private Pathfinder() {
    }
 
    /**
-    * Plans a route from the cell {@code (sx, sy, sz)} to {@code (tx, ty, tz)}; the start may be non-standable
-    * (a swimmer, a fall in progress).
+    * Searches a route from {@code (sx, sy, sz)} to {@code (tx, ty, tz)}. The start cell does not have to be
+    * standable - the body may be swimming or mid-fall when the request arrives.
     *
-    * <p>{@code penalty} adds extra cost to specific cells (or is null). The follower uses it the way Baritone
-    * does - a cell the body failed to get through is not banned, just made more expensive - so a re-plan can
-    * route around a spot that keeps failing without falling back to "no route" for the whole walk.
+    * <p>{@code surcharge} (nullable) inflates the cost of individual cells. The follower adds one wherever
+    * the body repeatedly failed to make progress, so the next search naturally detours around a troubled
+    * spot instead of declaring the whole trip impossible.
     */
    public static Result find(final BotWorld world, final int sx, final int sy, final int sz,
                              final int tx, final int ty, final int tz, final Options wanted,
-                             final Map<Long, Double> penalty, final DigCost digCost) {
-      long started = System.nanoTime();
-      Options options = wanted == null ? Options.DEFAULT : wanted;
+                             final Map<Long, Double> surcharge, final DigCost digCost) {
+      return find(world, sx, sy, sz, tx, ty, tz, wanted, PathCosts.DEFAULT, surcharge, digCost);
+   }
+
+   /**
+    * The same search with an explicit {@link PathCosts} table: what each vanilla-style cell category is
+    * worth (wading, sticky floors, the neighbourhood of hazards, floors that hurt). Callers pass their
+    * own table to change preferences - a mob-like route, a route that ignores water entirely, and so on.
+    */
+   public static Result find(final BotWorld world, final int sx, final int sy, final int sz,
+                             final int tx, final int ty, final int tz, final Options wanted,
+                             final PathCosts costs, final Map<Long, Double> surcharge, final DigCost digCost) {
+      long clock = System.nanoTime();
+      Options limits = wanted == null ? Options.DEFAULT : wanted;
+      PathCosts prices = costs == null ? PathCosts.DEFAULT : costs;
 
       if (!world.isChunkLoaded(tx, tz)) {
          return new Result(List.of(), 0, 0L, "target chunk not loaded", false);
       }
 
-      Map<Long, Double> best = new HashMap<>();
-      Map<Long, Link> from = new HashMap<>();
-      PriorityQueue<Frontier> open = new PriorityQueue<>((left, right) -> Double.compare(left.f, right.f));
+      Map<Long, Double> costSoFar = new HashMap<>();
+      Map<Long, Parent> ancestry = new HashMap<>();
+      PriorityQueue<Candidate> queue = new PriorityQueue<>((a, b) -> Double.compare(a.priority, b.priority));
 
-      open.add(new Frontier(sx, sy, sz, 0.0, heuristic(sx, sy, sz, tx, ty, tz)));
-      best.put(key(sx, sy, sz), 0.0);
-      int visited = 0;
+      long startKey = pack(sx, sy, sz);
+      costSoFar.put(startKey, 0.0);
+      queue.add(new Candidate(sx, sy, sz, 0.0, estimate(sx, sy, sz, tx, ty, tz)));
 
-      // Best effort: the node closest to the goal so far, returned when the budget runs out.
-      int closestX = sx;
-      int closestY = sy;
-      int closestZ = sz;
-      double closest = heuristic(sx, sy, sz, tx, ty, tz);
+      int expanded = 0;
 
-      while (!open.isEmpty()) {
-         Frontier node = open.poll();
-         long nodeKey = key(node.x, node.y, node.z);
-         Double known = best.get(nodeKey);
+      // Best-effort tracking: the expanded cell nearest the goal, returned when the budget runs dry.
+      int nearX = sx;
+      int nearY = sy;
+      int nearZ = sz;
+      double nearest = estimate(sx, sy, sz, tx, ty, tz);
 
-         // A cheaper route to this cell was found after it was queued; the stale entry is just skipped.
-         if (known != null && node.g > known) {
+      while (!queue.isEmpty()) {
+         Candidate head = queue.poll();
+         long headKey = pack(head.x, head.y, head.z);
+         Double recorded = costSoFar.get(headKey);
+
+         // The queue may hold an outdated copy of this cell; a cheaper arrival has replaced it meanwhile.
+         if (recorded != null && head.cost > recorded) {
             continue;
          }
 
-         if (node.x == tx && node.y == ty && node.z == tz) {
-            return new Result(reconstruct(from, tx, ty, tz), visited, millis(started), null, false);
+         if (head.x == tx && head.y == ty && head.z == tz) {
+            return new Result(unroll(ancestry, tx, ty, tz), expanded, elapsed(clock), null, false);
          }
 
-         double remaining = heuristic(node.x, node.y, node.z, tx, ty, tz);
-         if (remaining < closest) {
-            closest = remaining;
-            closestX = node.x;
-            closestY = node.y;
-            closestZ = node.z;
+         double toGoal = estimate(head.x, head.y, head.z, tx, ty, tz);
+         if (toGoal < nearest) {
+            nearest = toGoal;
+            nearX = head.x;
+            nearY = head.y;
+            nearZ = head.z;
          }
 
-         if (++visited > options.maxNodes()) {
-            return partial(from, closestX, closestY, closestZ, visited, started);
+         if (++expanded > limits.maxNodes()) {
+            return bestEffort(ancestry, nearX, nearY, nearZ, expanded, clock);
          }
 
-         forEachEdge(world, node.x, node.y, node.z, options, digCost, (nx, ny, nz, kind, cost) -> {
-            if (Math.abs(nx - sx) > options.maxRadius() || Math.abs(nz - sz) > options.maxRadius()) {
+         expand(world, head.x, head.y, head.z, limits, prices, digCost, (nx, ny, nz, kind, price) -> {
+            if (Math.abs(nx - sx) > limits.maxRadius() || Math.abs(nz - sz) > limits.maxRadius()) {
                return;
             }
 
-            if (Math.abs(ny - sy) > options.maxRise()) {
+            if (Math.abs(ny - sy) > limits.maxRise()) {
                return;
             }
 
-            long key = key(nx, ny, nz);
-            double g = node.g + cost + (penalty == null ? 0.0 : penalty.getOrDefault(key, 0.0));
-            Double previous = best.get(key);
+            long nextKey = pack(nx, ny, nz);
+            double arrival = head.cost + price + (surcharge == null ? 0.0 : surcharge.getOrDefault(nextKey, 0.0));
+            Double existing = costSoFar.get(nextKey);
 
-            if (previous != null && previous <= g) {
+            if (existing != null && existing <= arrival) {
                return;
             }
 
-            best.put(key, g);
-            from.put(key, new Link(node.x, node.y, node.z, kind));
-            open.add(new Frontier(nx, ny, nz, g, g + heuristic(nx, ny, nz, tx, ty, tz)));
+            costSoFar.put(nextKey, arrival);
+            ancestry.put(nextKey, new Parent(head.x, head.y, head.z, kind));
+            queue.add(new Candidate(nx, ny, nz, arrival, arrival + estimate(nx, ny, nz, tx, ty, tz)));
          });
       }
 
-      return new Result(List.of(), visited, millis(started), "no route", false);
+      return new Result(List.of(), expanded, elapsed(clock), "no route", false);
    }
 
-   /** The best-effort route to the closest node reached, or "no route" when that is the start cell itself. */
-   private static Result partial(final Map<Long, Link> from, final int x, final int y, final int z,
-                                 final int visited, final long started) {
-      if (from.get(key(x, y, z)) == null) {
-         return new Result(List.of(), visited, millis(started), "node budget exhausted", false);
+   /** The route to the closest reachable cell, or a failure when even the start never produced a parent. */
+   private static Result bestEffort(final Map<Long, Parent> ancestry, final int x, final int y, final int z,
+                                    final int expanded, final long clock) {
+      if (ancestry.get(pack(x, y, z)) == null) {
+         return new Result(List.of(), expanded, elapsed(clock), "node budget exhausted", false);
       }
 
-      return new Result(reconstruct(from, x, y, z), visited, millis(started), null, true);
+      return new Result(unroll(ancestry, x, y, z), expanded, elapsed(clock), null, true);
    }
 
    // ---------- move generation ----------
 
-   private interface EdgeSink {
+   /** Receives one legal move: target cell, how it is entered, and its price. */
+   private interface MoveSink {
       void accept(int x, int y, int z, StepKind kind, double cost);
    }
 
-   private static void forEachEdge(final BotWorld world, final int x, final int y, final int z,
-                                   final Options options, final DigCost digCost, final EdgeSink sink) {
-      boolean wet = world.isWater(x, y, z);
-      boolean holding = world.isClimbable(x, y, z);
+   private static void expand(final BotWorld world, final int x, final int y, final int z,
+                              final Options limits, final PathCosts costs, final DigCost digCost,
+                              final MoveSink sink) {
+      sideways(world, x, y, z, limits, costs, digCost, sink);
+      diagonals(world, x, y, z, costs, sink);
+      vertical(world, x, y, z, limits, digCost, sink);
+      leaps(world, x, y, z, costs, sink);
+   }
 
-      for (int[] step : CARDINAL) {
-         int nx = x + step[0];
-         int nz = z + step[1];
+   /** Orthogonal neighbours: plain walks, stepping up, stepping off, or mining through. */
+   private static void sideways(final BotWorld world, final int x, final int y, final int z,
+                                final Options limits, final PathCosts costs, final DigCost digCost,
+                                final MoveSink sink) {
+      boolean soaked = world.isWater(x, y, z);
+
+      for (int[] side : SIDES) {
+         int nx = x + side[0];
+         int nz = z + side[1];
 
          if (world.isStandable(nx, y, nz)) {
-            sink.accept(nx, y, nz, StepKind.WALK, 1.0 + waterPenalty(world, nx, y, nz));
+            sink.accept(nx, y, nz, StepKind.WALK,
+               WALK_COST + wadeExtra(world, nx, y, nz, costs) + groundPrice(world, nx, y, nz, costs));
             continue;
          }
 
-         if (options.allowSwim() && water(world, nx, y, nz)) {
-            sink.accept(nx, y, nz, StepKind.SWIM, 2.0);
+         if (limits.allowSwim() && swimmable(world, nx, y, nz)) {
+            sink.accept(nx, y, nz, StepKind.SWIM, SWIM_COST);
             continue;
          }
 
-         if (open(world, x, y + 2, z) && world.isStandable(nx, y + 1, nz)) {
-            sink.accept(nx, y + 1, nz, StepKind.STEP_UP, 1.9 + (wet ? 0.6 : 0.0));
+         if (clear(world, x, y + 2, z) && world.isStandable(nx, y + 1, nz)) {
+            sink.accept(nx, y + 1, nz, StepKind.STEP_UP,
+               ASCEND_COST + (soaked ? ASCEND_WET_EXTRA : 0.0) + groundPrice(world, nx, y + 1, nz, costs));
             continue;
          }
 
-         drop(world, nx, y, nz, options, sink);
+         fallOff(world, nx, y, nz, limits, costs, sink);
 
-         if (options.allowDig() && digCost != null && open(world, nx, y + 1, nz) && floor(world, nx, y - 1, nz)) {
+         if (limits.allowDig() && digCost != null && clear(world, nx, y + 1, nz) && solidUnder(world, nx, y, nz)) {
             int ticks = digCost.ticks(world, nx, y, nz);
 
-            if (ticks >= 0 && ticks <= options.maxDigTicks()) {
-               sink.accept(nx, y, nz, StepKind.DIG, 2.0 + ticks * 0.02);
+            if (ticks >= 0 && ticks <= limits.maxDigTicks()) {
+               sink.accept(nx, y, nz, StepKind.DIG, MINE_COST + ticks * TICKS_TO_STEPS);
             }
          }
       }
+   }
 
-      for (int[] step : DIAGONAL) {
-         int nx = x + step[0];
-         int nz = z + step[1];
+   /**
+    * Diagonal neighbours. The body passes through both orthogonal neighbours on its way, so both of them -
+    * at foot and at head height - must be clear. Without that rule the route would shave corners the
+    * collision box cannot actually pass.
+    */
+   private static void diagonals(final BotWorld world, final int x, final int y, final int z,
+                                 final PathCosts costs, final MoveSink sink) {
+      for (int[] corner : CORNERS) {
+         int nx = x + corner[0];
+         int nz = z + corner[1];
 
          if (!world.isStandable(nx, y, nz)) {
             continue;
          }
 
-         // No corner cutting: the body passes through both cardinal neighbours, so both must be free.
-         if (!open(world, nx, y, z) || !open(world, x, y, nz)
-            || !open(world, nx, y + 1, z) || !open(world, x, y + 1, nz)) {
+         if (!clear(world, nx, y, z) || !clear(world, x, y, nz)
+            || !clear(world, nx, y + 1, z) || !clear(world, x, y + 1, nz)) {
             continue;
          }
 
-         sink.accept(nx, y, nz, StepKind.WALK, 1.5 + waterPenalty(world, nx, y, nz));
+         sink.accept(nx, y, nz, StepKind.WALK,
+            CORNER_COST + wadeExtra(world, nx, y, nz, costs) + groundPrice(world, nx, y, nz, costs));
       }
+   }
 
-      if (options.allowSwim() && (wet || water(world, x, y + 1, z))) {
-         // Swimming straight up or down inside a water column: the surface, or the bottom of a pool.
-         if (water(world, x, y + 1, z)) {
-            sink.accept(x, y + 1, z, StepKind.SWIM, 2.4);
+   /** Inside one column: swimming or sinking through water, riding a climbable up or down, or boring a shaft. */
+   private static void vertical(final BotWorld world, final int x, final int y, final int z,
+                                final Options limits, final DigCost digCost, final MoveSink sink) {
+      boolean soaked = world.isWater(x, y, z);
+      boolean hanging = world.isClimbable(x, y, z);
+
+      if (limits.allowSwim() && (soaked || swimmable(world, x, y + 1, z))) {
+         // Straight up toward the surface, or straight down to the pool floor.
+         if (swimmable(world, x, y + 1, z)) {
+            sink.accept(x, y + 1, z, StepKind.SWIM, SWIM_VERTICAL_COST);
          }
 
-         if (water(world, x, y - 1, z)) {
-            sink.accept(x, y - 1, z, StepKind.SWIM, 2.4);
+         if (swimmable(world, x, y - 1, z)) {
+            sink.accept(x, y - 1, z, StepKind.SWIM, SWIM_VERTICAL_COST);
          }
       }
 
-      if (options.allowClimb() && (holding || world.isClimbable(x, y + 1, z))) {
+      if (limits.allowClimb() && (hanging || world.isClimbable(x, y + 1, z))) {
          if (world.isClimbable(x, y + 1, z)) {
-            sink.accept(x, y + 1, z, StepKind.CLIMB, 1.6);
+            sink.accept(x, y + 1, z, StepKind.CLIMB, LADDER_COST);
          }
 
          if (world.isClimbable(x, y - 1, z)) {
-            sink.accept(x, y - 1, z, StepKind.CLIMB, 1.6);
+            sink.accept(x, y - 1, z, StepKind.CLIMB, LADDER_COST);
          }
       }
 
-      if (options.allowDig() && digCost != null && y - 1 > world.minY()) {
-         // A shaft straight down: never into water or a hazard, and only onto solid floor.
+      if (limits.allowDig() && digCost != null && y - 1 > world.minY()) {
+         // A vertical shaft: never into water or something dangerous, and only above solid floor.
          int ticks = digCost.ticks(world, x, y - 1, z);
-         boolean dry = !water(world, x, y - 1, z) && !world.isHazard(x, y - 1, z);
-         boolean landing = floor(world, x, y - 2, z) && open(world, x, y - 1, z);
+         boolean harmless = !swimmable(world, x, y - 1, z) && !world.isHazard(x, y - 1, z);
+         boolean touchdown = solidUnder(world, x, y - 1, z) && clear(world, x, y - 1, z);
 
-         if (ticks >= 0 && ticks <= options.maxDigTicks() && dry && landing) {
-            sink.accept(x, y - 1, z, StepKind.DIG_DOWN, 2.5 + ticks * 0.02);
+         if (ticks >= 0 && ticks <= limits.maxDigTicks() && harmless && touchdown) {
+            sink.accept(x, y - 1, z, StepKind.DIG_DOWN, SHAFT_COST + ticks * TICKS_TO_STEPS);
          }
-      }
-
-      for (int[] step : CARDINAL) {
-         parkour(world, x, y, z, step[0], step[1], sink);
       }
    }
 
    /**
-    * A straight sprint jump over a one- or two-block gap (Baritone's {@code MovementParkour}, without the
-    * placing variants): the cells jumped over must be air above a hole, and the landing has to be standable.
+    * A straight running jump across a one- or two-cell gap: the cells flown over must be air above a hole
+    * (solid ground underneath would make it a walk, not a jump), and the far side must be standable.
     */
-   private static void parkour(final BotWorld world, final int x, final int y, final int z,
-                               final int dx, final int dz, final EdgeSink sink) {
-      for (int gap = 1; gap <= 2; gap++) {
-         int landingX = x + dx * (gap + 1);
-         int landingZ = z + dz * (gap + 1);
+   private static void leaps(final BotWorld world, final int x, final int y, final int z,
+                             final PathCosts costs, final MoveSink sink) {
+      for (int[] side : SIDES) {
+         int dx = side[0];
+         int dz = side[1];
 
-         if (!world.isStandable(landingX, y, landingZ)) {
-            continue;
+         for (int gap = 1; gap <= 2; gap++) {
+            int landX = x + dx * (gap + 1);
+            int landZ = z + dz * (gap + 1);
+
+            if (!world.isStandable(landX, y, landZ)) {
+               continue;
+            }
+
+            boolean flyable = true;
+
+            for (int i = 1; i <= gap && flyable; i++) {
+               int mx = x + dx * i;
+               int mz = z + dz * i;
+
+               flyable = clear(world, mx, y, mz) && clear(world, mx, y + 1, mz) && !solidUnder(world, mx, y, mz);
+            }
+
+            if (flyable) {
+               sink.accept(landX, y, landZ, StepKind.PARKOUR,
+                  LEAP_COST + gap * LEAP_GAP_EXTRA + groundPrice(world, landX, y, landZ, costs));
+            }
          }
-
-         boolean clear = true;
-
-         for (int i = 1; i <= gap && clear; i++) {
-            int mx = x + dx * i;
-            int mz = z + dz * i;
-
-            // Air to jump through, and a hole underneath: solid ground there is a walk, not a jump.
-            clear = open(world, mx, y, mz) && open(world, mx, y + 1, mz) && !floor(world, mx, y - 1, mz);
-         }
-
-         if (!clear) {
-            continue;
-         }
-
-         sink.accept(landingX, y, landingZ, StepKind.PARKOUR, 2.4 + gap * 0.6);
       }
    }
 
-   /** The first landing below {@code (x, z)}: shallow on dry ground, deep into water (no fall damage). */
-   private static void drop(final BotWorld world, final int x, final int y, final int z,
-                            final Options options, final EdgeSink sink) {
-      for (int depth = 1; depth <= options.maxWaterFall(); depth++) {
-         if (!open(world, x, y - depth + 1, z)) {
+   /** The first usable landing below {@code (x, z)}: shallow over dry ground, generous into water. */
+   private static void fallOff(final BotWorld world, final int x, final int y, final int z,
+                               final Options limits, final PathCosts costs, final MoveSink sink) {
+      for (int depth = 1; depth <= limits.maxWaterFall(); depth++) {
+         if (!clear(world, x, y - depth + 1, z)) {
             return;
          }
 
-         if (water(world, x, y - depth, z)) {
-            sink.accept(x, y - depth, z, StepKind.DROP, 1.0 + 0.15 * depth);
+         if (swimmable(world, x, y - depth, z)) {
+            sink.accept(x, y - depth, z, StepKind.DROP, WALK_COST + FALL_WET_PER_BLOCK * depth);
             return;
          }
 
-         if (depth > options.maxDrop()) {
+         if (depth > limits.maxDrop()) {
             return;
          }
 
          if (world.isStandable(x, y - depth, z)) {
-            sink.accept(x, y - depth, z, StepKind.DROP, 1.0 + 0.6 * depth);
+            sink.accept(x, y - depth, z, StepKind.DROP,
+               WALK_COST + FALL_DRY_PER_BLOCK * depth + groundPrice(world, x, y - depth, z, costs));
             return;
          }
       }
@@ -339,71 +402,110 @@ public final class Pathfinder {
 
    // ---------- terrain predicates ----------
 
-   /** A body can occupy that cell: not solid, not a hazard, and the chunk is loaded. */
-   private static boolean open(final BotWorld world, final int x, final int y, final int z) {
+   /** The body can occupy this cell: no collision, nothing dangerous, and the chunk is loaded. */
+   private static boolean clear(final BotWorld world, final int x, final int y, final int z) {
       return (world.flags(x, y, z) & BotWorld.PASSABLE) != 0;
    }
 
-   private static boolean floor(final BotWorld world, final int x, final int y, final int z) {
-      return (world.flags(x, y, z) & BotWorld.FLOOR) != 0;
+   /** Something solid enough to carry a body sits in this cell. */
+   private static boolean solidUnder(final BotWorld world, final int x, final int y, final int z) {
+      return (world.flags(x, y - 1, z) & BotWorld.FLOOR) != 0;
    }
 
-   /** Water the body can swim through: water, and the chunk is loaded. */
-   private static boolean water(final BotWorld world, final int x, final int y, final int z) {
+   /** Water a body can swim through; unknown chunks answer false. */
+   private static boolean swimmable(final BotWorld world, final int x, final int y, final int z) {
       return world.isWater(x, y, z) && world.isChunkLoaded(x, z);
    }
 
-   /** Standable for a body: feet and head free, a floor under it. Public: the navigator resolves targets with it. */
+   /** Feet and head free with a floor underneath. Public: the navigator resolves target columns with it. */
    public static boolean standable(final BotWorld world, final int x, final int y, final int z) {
       return world.isStandable(x, y, z);
    }
 
-   private static double waterPenalty(final BotWorld world, final int x, final int y, final int z) {
-      return world.isWater(x, y, z) ? 1.5 : 0.0;
+   /** Wading is priced by the cost table, so preferences can make water cheap or mob-expensive. */
+   private static double wadeExtra(final BotWorld world, final int x, final int y, final int z,
+                                   final PathCosts costs) {
+      return world.isWater(x, y, z) ? costs.water() : 0.0;
    }
 
-   private static double heuristic(final int x, final int y, final int z, final int tx, final int ty, final int tz) {
-      double dx = Math.abs(x - tx);
-      double dz = Math.abs(z - tz);
-      return Math.max(dx, dz) + 0.41 * Math.min(dx, dz) + Math.abs(y - ty);
+   /**
+    * The extra price of occupying this cell because of what is under and around it - the neighbourhood
+    * check vanilla mobs do: a floor that hurts or sticks costs its price directly, and a hazard source one
+    * cell away (fire, lava, cactus...) makes the cell expensive without forbidding it, so routes bend
+    * around a lava pool instead of hugging its rim.
+    */
+   private static double groundPrice(final BotWorld world, final int x, final int y, final int z,
+                                     final PathCosts costs) {
+      int under = world.pathKind(x, y - 1, z);
+
+      if (under == BotWorld.KIND_DANGER_FLOOR) {
+         return costs.dangerFloor();
+      }
+
+      if (under == BotWorld.KIND_STICKY) {
+         return costs.sticky();
+      }
+
+      return dangerAdjacent(world, x, y, z) ? costs.danger() : 0.0;
+   }
+
+   /** A hazard source one step to any side, at body height. The floor itself was already priced above. */
+   private static boolean dangerAdjacent(final BotWorld world, final int x, final int y, final int z) {
+      return world.isHazard(x + 1, y, z) || world.isHazard(x - 1, y, z)
+         || world.isHazard(x, y, z + 1) || world.isHazard(x, y, z - 1);
+   }
+
+   /**
+    * Octile distance in the horizontal plane plus the vertical difference. Admissible for the cost table
+    * above, so the first goal popped from the queue is reached by a cheapest route.
+    */
+   private static double estimate(final int x, final int y, final int z, final int tx, final int ty, final int tz) {
+      double wide = Math.abs(x - tx);
+      double deep = Math.abs(z - tz);
+      double diagonal = Math.min(wide, deep);
+      double straight = Math.max(wide, deep) - diagonal;
+      return straight + 1.41 * diagonal + Math.abs(y - ty);
    }
 
    // ---------- bookkeeping ----------
 
-   /** Packs a cell into a long key: 25 bits per horizontal axis and 12 vertically is plenty for a route. */
-   private static long key(final int x, final int y, final int z) {
-      return ((long) (x & 0x1FFFFFF) << 38) | ((long) (z & 0x1FFFFFF) << 13) | (y & 0xFFF);
+   /** Packs one cell into a long: 26 bits per horizontal axis, 12 vertical - plenty for one route. */
+   private static long pack(final int x, final int y, final int z) {
+      return ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | (y & 0xFFF);
    }
 
-   private static List<Step> reconstruct(final Map<Long, Link> from, final int tx, final int ty, final int tz) {
-      List<Step> steps = new ArrayList<>();
+   /** Walks the parent chain from the goal back to the start and returns it in visit order. */
+   private static List<Step> unroll(final Map<Long, Parent> ancestry, final int tx, final int ty, final int tz) {
+      List<Step> route = new ArrayList<>();
       int x = tx;
       int y = ty;
       int z = tz;
 
       while (true) {
-         Link link = from.get(key(x, y, z));
-         if (link == null) {
+         Parent parent = ancestry.get(pack(x, y, z));
+         if (parent == null) {
             break;
          }
 
-         steps.add(new Step(x, y, z, link.kind));
-         x = link.x;
-         y = link.y;
-         z = link.z;
+         route.add(new Step(x, y, z, parent.kind));
+         x = parent.x;
+         y = parent.y;
+         z = parent.z;
       }
 
-      Collections.reverse(steps);
-      return steps;
+      Collections.reverse(route);
+      return route;
    }
 
-   private static long millis(final long startNanos) {
-      return (System.nanoTime() - startNanos) / 1_000_000L;
+   private static long elapsed(final long clock) {
+      return (System.nanoTime() - clock) / 1_000_000L;
    }
 
-   private record Frontier(int x, int y, int z, double g, double f) {
+   /** One queued cell: where it is, the cheapest known cost to reach it, and cost plus estimate. */
+   private record Candidate(int x, int y, int z, double cost, double priority) {
    }
 
-   private record Link(int x, int y, int z, StepKind kind) {
+   /** Where a cell was reached from, and by which kind of move. */
+   private record Parent(int x, int y, int z, StepKind kind) {
    }
 }

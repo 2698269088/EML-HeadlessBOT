@@ -9,6 +9,7 @@ import net.minecraft.network.protocol.PacketUtils;
 import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
 import net.minecraft.network.protocol.game.ClientboundStartConfigurationPacket;
 import net.minecraft.network.protocol.game.ClientboundTakeItemEntityPacket;
+import net.minecraft.network.protocol.game.ServerboundChatAckPacket;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Entity.RemovalReason;
@@ -19,7 +20,7 @@ import net.minecraft.world.item.ItemStack;
 /**
  * Donor bodies for {@code ClientPacketListener} handlers that mix game state with the renderer or the GUI.
  *
- * <p>Both methods below are cases {@code StatementDrop} cannot fix, for two different reasons:
+ * <p>The first two methods below are cases {@code StatementDrop} cannot fix, for two different reasons:
  * <ul>
  *   <li>{@code handleTakeItemEntity}: vanilla extracts an {@code EntityRenderState} through
  *       {@code Minecraft.getEntityRenderDispatcher()} (null headless) and <em>stores</em> it in a local before
@@ -95,5 +96,19 @@ public final class ClientPacketHandling {
       );
       self.send(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
       self.connection.setupOutboundProtocol(ConfigurationProtocols.SERVERBOUND);
+   }
+
+   /**
+    * Body of {@code ClientPacketListener.sendChatAcknowledgement}.
+    *
+    * <p>Vanilla tells the server which chat messages the client has seen, which is the receipt proof a
+    * chat report is built on. With reporting off ({@code bot.yml}'s default) the tracker is still drained -
+    * leaving it to grow would be pointless bookkeeping - but the acknowledgement packet is never sent.
+    */
+   public static void sendChatAcknowledgement(final ClientPacketListener self) {
+      int offset = self.lastSeenMessages.getAndClearOffset();
+      if (offset > 0 && eml.hooks.BotRuntime.chatReporting()) {
+         self.send(new ServerboundChatAckPacket(offset));
+      }
    }
 }

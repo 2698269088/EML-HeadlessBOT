@@ -1,0 +1,67 @@
+# EMLPga - 无头机器人的推广播报。
+#
+# 这里的一切都可以在运行时用 'promo <子命令>' 修改（会写回同一份文件），
+# 所以本文件只是起点，而不是唯一入口。
+
+enabled: false
+# zh_cn / en_us。缺键时回退 zh_cn，再回退键名本身。
+language: zh_cn
+
+schedule:
+  # 一"轮" = 取消息列表，然后逐条发送。
+  publicIntervalSeconds: 40
+  privateIntervalSeconds: 10
+  # public = 发到公屏；private = 轮流 '/msg <玩家>' 私聊每个不在黑名单的玩家。
+  mode: public
+  # 同一轮内两条消息之间的间隔。
+  gapSeconds: 4
+  # 轮间隔与条间隔在 [基础 - 抖动, 基础 + 抖动] 内随机；0 = 关闭抖动。
+  jitterSeconds: 5
+  gapJitterSeconds: 3
+  # true = 每轮只随机发一条，而不是整份列表。
+  randomOne: false
+  # 不连续发送两条完全相同的文本（在随机后缀之外的又一道保险）。
+  skipRepeats: true
+
+text:
+  # 追加短随机尾让每条都独一无二，绕过"重复文本被静音"的服务器。
+  suffix:
+    enabled: true
+    length: 4
+  # 把连续数字替换成数学粗体字形。默认关闭：很多服务器的客户端字体
+  # 没有该区块的字形，数字会显示为方块。
+  mathFont:
+    enabled: false
+    burstMathFont: false
+    minDigits: 5
+
+greeting:
+  # 新玩家出现在 tab 列表时立刻打招呼。
+  enabled: false
+  # #name# 玩家名，#bot# 本机，#players# 在线人数。
+  format: "hi，#name#，公告机器人 #bot# 在线，输入 /emlpga epa help 查看指令"
+
+burst:
+  # 主模式为 private 时并行运行的高速公屏循环。对应原插件的"多线程"特性：
+  # 私聊轮次发给个人，burst 保持公屏活跃。
+  enabled: false
+  intervalSeconds: 2
+  durationSeconds: 30
+  # 两个 burst 窗口之间的等待。
+  checkSeconds: 5
+  # 把主列表的修改镜像到 burst 列表。
+  syncWithMain: false
+
+# 播报文本。#name# #players# #bot# #time# 在发送时替换。
+messages:
+  - "欢迎来到本服"
+  - "本机器人由 EML-HeadlessBOT 驱动"
+  - "有问题请在公屏提问，管理会尽快回复"
+
+# burst 窗口的独立列表；为空时回退到 'messages'。
+burstMessages:
+  - "本服正在正常运行"
+  - "在线玩家: #players#"
+
+# 私聊轮次永不发送的玩家。
+blacklist: []

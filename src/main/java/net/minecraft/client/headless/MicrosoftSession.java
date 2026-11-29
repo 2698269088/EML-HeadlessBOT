@@ -134,6 +134,10 @@ public final class MicrosoftSession {
       String content = "# EML-HeadlessBOT Microsoft session - the refresh token is a secret; do not share this file.\n"
          + new Yaml().dump(data);
       try {
+         File parent = file.getParentFile();
+         if (parent != null) {
+            parent.mkdirs();
+         }
          Files.writeString(file.toPath(), content, StandardCharsets.UTF_8);
       } catch (Exception e) {
          LOGGER.warn("Could not save {}", file.getName(), e);

@@ -22,7 +22,7 @@ templates:
 # Custom rules are merged with the templates and evaluated by ascending priority.
 #
 # Condition keys (all optional, combined with AND unless nested):
-#   types        = [SYSTEM_CHAT, PUBLIC_CHAT, OVERLAY, TITLE, SERVER_CHANGE, DISCONNECT, WINDOW_OPEN, WINDOW_SLOT, DIALOG_OPEN, DIALOG_CLOSE]
+#   types        = [SYSTEM_CHAT, PUBLIC_CHAT, PRIVATE_CHAT, OVERLAY, TITLE, SERVER_CHANGE, DISCONNECT, WINDOW_OPEN, WINDOW_SLOT, DIALOG_OPEN, DIALOG_CLOSE]
 #   contains     = ["Please log in", "/login"]
 #   notContains  = ["logged in"]
 #   equals       = "GAME"

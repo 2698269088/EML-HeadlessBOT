@@ -1,0 +1,129 @@
+# AutoLogin - ヘッドレスボット用のルール駆動自動ログイン。
+#
+# サーバーパスワードは常に bot.yml の `password` から取得され、{{password}} として
+# ルールに公開されます。このファイル内の `password` 値（credentials/variables 含む）
+# はすべて無視されます。
+#
+# 1ルール = <シグナル> が <条件> に一致したら <アクション> を順に実行。
+# 組み込みテンプレートが一般的なフローをカバー; 一覧は `autologin templates`。
+
+enabled: true
+# シグナル・一致ルール・実行アクションを出力; `autologin debug on` で実行中に切替。
+debug: false
+
+credentials:
+  email: ""
+
+variables: {}
+
+# 組み込みテンプレート選択: authme, authme-dialog, register-then-login, join-login-fallback。
+templates:
+  - authme
+
+# カスタムルールはテンプレートと統合され、priority 昇順で評価されます。
+#
+# 条件キー（すべて任意、ネストしなければ AND で結合）:
+#   types        = [SYSTEM_CHAT, PUBLIC_CHAT, PRIVATE_CHAT, OVERLAY, TITLE, SERVER_CHANGE, DISCONNECT, WINDOW_OPEN, WINDOW_SLOT, DIALOG_OPEN, DIALOG_CLOSE]
+#   contains     = ["ログインしてください", "/login"]
+#   notContains  = ["ログイン済み"]
+#   equals       = "GAME"
+#   startsWith   = "..."
+#   regex        = "(?i)position[: ]+(\\d+).*queue"   # キャプチャグループ -> {{g1}}, {{g2}}, ...
+#   stage        = [LOGGED_IN]
+#   notStage     = [LOGGED_IN]
+#   sender       = "SomePlayer"
+#   overlay      = true
+#   ignoreCase   = true
+#   all / any / not = { ... }                         # ネスト結合子
+#
+# ルール修飾: priority（小さいほど先）, once, cooldownMs, stopOnMatch。
+# アクション（文字列は {{変数}} 補間に対応）:
+#   command        = "login {{password}}"
+#   chat           = "hello"
+#   stage          = "LOGGED_IN"
+#   setVariable    = { key = "value" }
+#   log            = "テキスト"
+#   selectSlot     = 0
+#   useItem        = "MAIN_HAND"
+#   closeContainer = 0
+#   containerButton = { containerId = 0, button = 1 }
+#   containerClick  = { slot = 11, button = 0 }
+#   dialogInput     = { key = password, value = "{{password}}" }
+#   dialogClick     = "0"                         # 番号・ボタン文字列・カスタムアクション id
+#   dialogCancel    = true
+rules: []
+
+# 任意のサーバー別ログインフロー。キーは正確なホスト名（任意ポート）または ホスト:ポート;
+# 大文字小文字を区別せず、最初の一致が勝ちます。
+# 一致した項目はトップレベルの templates/rules を置き換え; variables/enabled/debug は
+# 明示しなければトップレベルを継承。全サーバーが上記パスワードを共有し、
+# そのパスワードは bot.yml の password にフォールバックします。
+servers:
+  # AuthMe Dialog のログイン/登録フロー。パスワードは常に bot.yml から。
+  "test.authme.dialog.top":
+    templates: [authme-dialog]
+  # 2b2t.xin 向け XinMetaPlugin 互換ログイン。認証プロンプトはタイトルで届きます。
+  # 注意: contains はサーバーの中国語テキストと照合されるもので、コンソール言語には
+  # 依存しません。これらの文字列は翻訳しないでください。
+  "2b2t.xin":
+    templates: []
+    rules:
+      - id: 2b2t-xin-login-success
+        priority: 5
+        once: true
+        when:
+          types: [TITLE]
+          contains: ["登陆成功"]
+        actions:
+          - stage: LOGGED_IN
+          - log: "2b2t.xin ログイン成功; 参加アイテムを使用"
+          - selectSlot: 2
+          - useItem: MAIN_HAND
+      - id: 2b2t-xin-register
+        priority: 10
+        once: true
+        notStage: [LOGGED_IN, JOIN_MENU, JOINING]
+        when:
+          types: [TITLE]
+          contains: ["注册"]
+          notContains: ["登陆"]
+        actions:
+          - command: "reg {{password}} {{password}}"
+      - id: 2b2t-xin-login
+        priority: 20
+        cooldownMs: 2000
+        notStage: [LOGGED_IN, JOIN_MENU, JOINING]
+        when:
+          types: [TITLE]
+          contains: ["登陆"]
+          notContains: ["登陆成功"]
+        actions:
+          - command: "l {{password}}"
+      - id: 2b2t-xin-join-menu
+        priority: 30
+        when:
+          types: [WINDOW_OPEN]
+          stage: [LOGGED_IN]
+          any:
+            - contains: ["Game"]
+            - contains: ["戏"]
+            - contains: ["队"]
+            - contains: ["入"]
+        actions:
+          - stage: JOIN_MENU
+          - log: "2b2t.xin 参加メニューが開きました: {{text}}"
+      - id: 2b2t-xin-join-click
+        priority: 40
+        once: true
+        when:
+          types: [WINDOW_SLOT]
+          stage: [JOIN_MENU]
+          any:
+            - contains: ["Game"]
+            - contains: ["戏"]
+            - contains: ["队"]
+            - contains: ["入"]
+        actions:
+          - containerClick: { slot: "{{slot}}", button: 0 }
+          - stage: JOINING
+          - log: "2b2t.xin スロット {{slot}} の参加アイテムをクリックしました"

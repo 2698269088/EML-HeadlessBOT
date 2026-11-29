@@ -11,7 +11,7 @@ import org.slf4j.Logger;
 import org.yaml.snakeyaml.Yaml;
 
 /**
- * Persistent bot configuration ({@code bot.yml} in the game directory).
+ * Persistent bot configuration ({@code config/bot.yml} in the game directory).
  *
  * <p>On the first boot the file does not exist (or is incomplete), so the bot runs the
  * interactive flow: it asks for a username and waits for a manual {@code connect}. Every
@@ -38,6 +38,8 @@ public final class BotConfig {
    private ViewDistance viewDistance = ViewDistance.AUTO;
    private String language;
    private boolean statusBar = true;
+   /** Chat reporting: false (the default) keeps the client out of the report system entirely. */
+   private boolean chatReporting;
    private boolean autoRespawn;
    private boolean autoJump;
    private boolean autoReconnect = true;
@@ -58,6 +60,10 @@ public final class BotConfig {
    private boolean navigationNeural;
    /** Experience recording for neural training; off by default, toggled with 'goto neural record on|off'. */
    private boolean navigationRecord;
+   /** How the walking keys are produced: rules (default), hybrid (pilot + rule fallback), neural (pilot alone). */
+   private String navigationDrive = "rules";
+   /** The driving pilot's far-field radius in blocks; 32 (two chunks) by default, clamped 8..64. */
+   private int navigationViewRadius = 32;
    /** The JVM flags to write back unchanged; see {@link JvmSettings}. */
    private JvmSettings jvm = JvmSettings.empty();
 
@@ -68,6 +74,7 @@ public final class BotConfig {
    /** Loads {@code bot.yml}; a missing or unreadable file simply yields an empty config. */
    public static BotConfig load(final File file) {
       BotConfig config = new BotConfig(file);
+      boolean legacyWithoutChatReporting = false;
       if (file.isFile()) {
          try (InputStream stream = Files.newInputStream(file.toPath())) {
             Object root = new Yaml().load(stream);
@@ -82,6 +89,7 @@ public final class BotConfig {
                config.viewDistance = ViewDistance.parse(stringValue(map.get("viewDistance"), "auto"));
                config.language = stringValue(map.get("language"), null);
                config.statusBar = boolValue(map.get("statusBar"), true);
+               config.chatReporting = boolValue(map.get("chatReporting"), false);
                config.autoRespawn = boolValue(map.get("autoRespawn"), false);
                config.autoJump = boolValue(map.get("autoJump"), false);
                config.autoReconnect = boolValue(map.get("autoReconnect"), true);
@@ -105,10 +113,15 @@ public final class BotConfig {
                }
 
                config.resourcePacks = stringValue(map.get("resourcePacks"), "accept");
+               // A file written by an older build predates the reporting switch; it is re-written once below
+               // so the option becomes visible (and so the default is stated) instead of silently applying.
+               legacyWithoutChatReporting = !map.containsKey("chatReporting");
 
                if (map.get("navigation") instanceof Map<?, ?> navigation) {
                   config.navigationNeural = boolValue(navigation.get("neural"), false);
                   config.navigationRecord = boolValue(navigation.get("record"), false);
+                  config.navigationDrive = stringValue(navigation.get("drive"), "rules");
+                  config.navigationViewRadius = intValue(navigation.get("viewRadius"), 32);
                }
 
                // Only kept so save() can write it back; the bootstrap already applied it to this JVM.
@@ -124,6 +137,13 @@ public final class BotConfig {
       eml.util.Debug.set(config.debugPackets, config.debugConnect, config.debugErrors, config.debugTicks);
       eml.hooks.BotResourcePacks.configureFromConfig(config.resourcePacks);
       instance = config;
+
+      if (legacyWithoutChatReporting) {
+         // One-time upgrade so 'chatReporting: false' shows up in files written before the switch existed.
+         LOGGER.info("[bot] {} gained the chatReporting option (default: false)", file.getName());
+         config.save();
+      }
+
       return config;
    }
 
@@ -170,6 +190,15 @@ public final class BotConfig {
    /** Whether the terminal reserves its top row for live bot status. */
    public boolean statusBar() {
       return this.statusBar;
+   }
+
+   /**
+    * Chat reporting. False (the default) keeps the client out of the report system: no received-message
+    * evidence is stored, no "seen messages" acknowledgement is sent, and no report can be composed or
+    * uploaded. True restores vanilla behaviour.
+    */
+   public boolean chatReporting() {
+      return this.chatReporting;
    }
 
    /** When true the bot respawns on its own after death; otherwise it waits for the 'respawn' command. */
@@ -262,6 +291,24 @@ public final class BotConfig {
       this.navigationRecord = enabled;
    }
 
+   /** Driving mode for {@code goto}: rules / hybrid / neural; 'goto drive' writes the choice back here. */
+   public String navigationDrive() {
+      return this.navigationDrive;
+   }
+
+   public void setNavigationDrive(final String mode) {
+      this.navigationDrive = mode;
+   }
+
+   /** Far-field radius of the driving pilot in blocks (default 32 = two chunks). */
+   public int navigationViewRadius() {
+      return Math.max(8, Math.min(64, this.navigationViewRadius));
+   }
+
+   public void setNavigationViewRadius(final int blocks) {
+      this.navigationViewRadius = blocks;
+   }
+
    public void setUsername(final String username) {
       this.username = username;
       this.save();
@@ -300,6 +347,10 @@ public final class BotConfig {
          + "language: " + (this.language == null ? "" : this.language) + "\n"
          + "# Pin live account, server, position, health and navigation status to the terminal's top row.\n"
          + "statusBar: " + this.statusBar + "\n"
+         + "# Chat reporting: false (the default) keeps the bot out of the report system completely - no\n"
+         + "# received-message evidence is kept, no 'seen messages' acknowledgement is sent, and no report can\n"
+         + "# be composed or uploaded. Set true for vanilla behaviour.\n"
+         + "chatReporting: " + this.chatReporting + "\n"
          + "autoRespawn: " + this.autoRespawn + "\n"
          + "# Vanilla auto-jump walks the player up one-block steps on its own. A scripted pathfinder should own\n"
          + "# the movement, so this defaults to false (options.txt is overridden).\n"
@@ -337,9 +388,16 @@ public final class BotConfig {
          + "# 'goto neural on|off' toggles it at runtime and writes the choice back here.\n"
          + "# record: logs every neural decision and trip outcome to debug/nav-experience.tsv for\n"
          + "# 'goto neural train', which trains a custom navigation.net from it (off by default).\n"
+         + "# drive: who presses the walking keys - rules (the classic follower, default), hybrid (the\n"
+         + "# per-tick driving network with a rule fallback on low confidence or danger), or neural (the\n"
+         + "# driving network alone, no A*; a stuck trip ends cleanly). 'goto drive' switches at runtime.\n"
+         + "# viewRadius: how far the driving network's far-field terrain statistics reach, in blocks\n"
+         + "# (8..64, default 32 = two chunks). Larger sees more structure but costs more per refresh.\n"
          + "navigation:\n"
          + "  neural: " + this.navigationNeural + "\n"
          + "  record: " + this.navigationRecord + "\n"
+         + "  drive: " + this.navigationDrive + "\n"
+         + "  viewRadius: " + this.navigationViewRadius + "\n"
          + "# JVM flags for the bot process. One flag per line; read by the bootstrap when it starts the JVM,\n"
          + "# so a change applies on the next start. Appended after the flags the bootstrap needs, and the JVM\n"
          + "# resolves duplicates last-wins - a line here overrides a default rather than adding to it. With no\n"
@@ -352,6 +410,12 @@ public final class BotConfig {
          + "jvm:\n"
          + String.join("\n", this.jvm.renderYaml()) + "\n";
       try {
+         // The config folder is created at load time; recreate it here so a save still lands after the
+         // folder was removed while the bot runs.
+         File parent = this.file.getParentFile();
+         if (parent != null) {
+            parent.mkdirs();
+         }
          Files.writeString(this.file.toPath(), content, StandardCharsets.UTF_8);
       } catch (Exception e) {
          LOGGER.warn("Could not save {}", this.file.getName(), e);
